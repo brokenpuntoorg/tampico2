@@ -1,9 +1,23 @@
 // =========================================================
-// CAPA DE ABSTRACCIÓN MULTIPLATAFORMA (FLUTTER FFI / RN JSI / WEB AUDIO)
+// CAPA DE ABSTRACCIÓN MULTIPLATAFORMA & DSP (C++ JUCE / BIQUAD / WEB AUDIO)
 // =========================================================
 const bridgeState = {
-  target: "web" // "web" | "flutter" | "rn"
+  target: "web", // "web" | "flutter" | "rn"
+  dspLib: "juce", // "juce" | "biquad-cpp" | "webaudio"
+  stemModel: "spectral-dsp" // "spectral-dsp" | "demucs-onnx" | "spleeter-coreml"
 };
+
+function updateBridgeBadge() {
+  const badge = document.getElementById("bridge-arch-label");
+  if (!badge) return;
+  const uiLabel =
+    bridgeState.target === "flutter"
+      ? "Flutter FFI"
+      : bridgeState.target === "rn"
+      ? "React Native JSI"
+      : "Web Audio API";
+  badge.textContent = `DSP: ${bridgeState.dspLib.toUpperCase()} • MODEL: ${bridgeState.stemModel} • UI: ${uiLabel}`;
+}
 
 function emitNativeBridgeCommand(method, payload = {}) {
   const logEl = document.getElementById("bridge-log");
@@ -11,25 +25,30 @@ function emitNativeBridgeCommand(method, payload = {}) {
 
   const prefix =
     bridgeState.target === "flutter"
-      ? "Flutter MethodChannel/FFI ➔ C++ Oboe/CoreAudio"
+      ? `Flutter FFI [${bridgeState.dspLib}]`
       : bridgeState.target === "rn"
-      ? "ReactNative JSI/TurboModule ➔ C++ Oboe/CoreAudio"
-      : "WebAudio DSP Graph";
+      ? `RN JSI [${bridgeState.dspLib}]`
+      : `DSP [${bridgeState.dspLib}]`;
 
   logEl.textContent = `[${prefix}] ${method}(${JSON.stringify(payload)})`;
 }
 
 document.getElementById("ui-target-select").addEventListener("change", (e) => {
   bridgeState.target = e.target.value;
-  const badge = document.getElementById("bridge-arch-label");
-  if (bridgeState.target === "flutter") {
-    badge.textContent = "UI: Flutter • AUDIO: C++ Oboe (Android) / CoreAudio (iOS)";
-  } else if (bridgeState.target === "rn") {
-    badge.textContent = "UI: React Native • AUDIO: C++ Oboe (Android) / AVAudioEngine (iOS)";
-  } else {
-    badge.textContent = "ENGINE: Web Audio API (interactive)";
-  }
+  updateBridgeBadge();
   emitNativeBridgeCommand("initAudioEngine", { sampleRate: 48000, bufferFrames: 128 });
+});
+
+document.getElementById("dsp-lib-select").addEventListener("change", (e) => {
+  bridgeState.dspLib = e.target.value;
+  updateBridgeBadge();
+  emitNativeBridgeCommand("configureDspPipeline", { library: bridgeState.dspLib, topology: "IIR_Biquad_Gain" });
+});
+
+document.getElementById("stem-model-select").addEventListener("change", (e) => {
+  bridgeState.stemModel = e.target.value;
+  updateBridgeBadge();
+  emitNativeBridgeCommand("loadSourceSeparationModel", { model: bridgeState.stemModel });
 });
 
 document.getElementById("btn-toggle-mobile").addEventListener("click", (e) => {
@@ -42,10 +61,13 @@ document.getElementById("btn-toggle-mobile").addEventListener("click", (e) => {
 });
 
 // =========================================================
-// MOTOR DE AUDIO DE BAJA LATENCIA Y RACK MASTER FX (WEB AUDIO API)
+// MOTOR DE AUDIO DE BAJA LATENCIA Y MASTER DSP (EQ + COMP + REVERB + GAIN)
 // =========================================================
 let audioCtx = null;
 let masterBus = null;
+let masterLowEq = null;
+let masterMidEq = null;
+let masterHighEq = null;
 let compressorNode = null;
 let convolverNode = null;
 let dryGain = null;
@@ -77,28 +99,51 @@ async function initAudioEngine(hint = currentLatencyHint) {
 
     masterBus = audioCtx.createGain();
 
-    // 1. Compresor Dinámico
+    // EQ Master de 3 bandas (Biquad / IIR)
+    masterLowEq = audioCtx.createBiquadFilter();
+    masterLowEq.type = "lowshelf";
+    masterLowEq.frequency.value = 180;
+    masterLowEq.gain.value = parseFloat(document.getElementById("master-low").value);
+
+    masterMidEq = audioCtx.createBiquadFilter();
+    masterMidEq.type = "peaking";
+    masterMidEq.frequency.value = 1200;
+    masterMidEq.Q.value = 1.0;
+    masterMidEq.gain.value = parseFloat(document.getElementById("master-mid").value);
+
+    masterHighEq = audioCtx.createBiquadFilter();
+    masterHighEq.type = "highshelf";
+    masterHighEq.frequency.value = 3500;
+    masterHighEq.gain.value = parseFloat(document.getElementById("master-high").value);
+
+    // Compresor Dinámico
     compressorNode = audioCtx.createDynamicsCompressor();
-    compressorNode.threshold.value = -18;
+    compressorNode.threshold.value = parseFloat(document.getElementById("comp-thresh").value);
     compressorNode.knee.value = 12;
-    compressorNode.ratio.value = 4;
+    compressorNode.ratio.value = parseFloat(document.getElementById("comp-ratio").value);
     compressorNode.attack.value = 0.005;
     compressorNode.release.value = 0.2;
 
-    // 2. Reverb Algorítmica
+    // Reverb Algorítmica
     convolverNode = audioCtx.createConvolver();
     convolverNode.buffer = createImpulseResponse(2.2, 2.5);
 
+    const revMix = parseFloat(document.getElementById("rev-mix").value);
     dryGain = audioCtx.createGain();
     wetGain = audioCtx.createGain();
-    dryGain.gain.value = 0.8;
-    wetGain.gain.value = 0.2;
+    wetGain.gain.value = revMix;
+    dryGain.gain.value = 1 - revMix * 0.5;
 
-    // 3. Salida Master
+    // Ganancia Master
     masterOutGain = audioCtx.createGain();
-    masterOutGain.gain.value = 0.9;
+    masterOutGain.gain.value = parseFloat(document.getElementById("master-vol").value);
 
-    masterBus.connect(compressorNode);
+    // Cadena: MasterBus -> LowEQ -> MidEQ -> HighEQ -> Compresor -> (Dry + Convolver/Wet) -> MasterGain -> Out
+    masterBus.connect(masterLowEq);
+    masterLowEq.connect(masterMidEq);
+    masterMidEq.connect(masterHighEq);
+    masterHighEq.connect(compressorNode);
+
     compressorNode.connect(dryGain);
     compressorNode.connect(convolverNode);
     convolverNode.connect(wetGain);
@@ -167,7 +212,28 @@ document.getElementById("btn-toggle-latency").addEventListener("click", async (e
   e.target.textContent = nextHint === "interactive" ? "⚡ Baja Latencia" : "⚖️ Balanceado";
 });
 
-// Controles Rack FX
+// Controles EQ Master & Rack FX
+document.getElementById("master-low").addEventListener("input", (e) => {
+  const val = parseFloat(e.target.value);
+  document.getElementById("master-low-val").textContent = `${val.toFixed(1)} dB`;
+  if (masterLowEq) masterLowEq.gain.value = val;
+  emitNativeBridgeCommand("setBiquadGain", { stage: "masterLow", gainDb: val });
+});
+
+document.getElementById("master-mid").addEventListener("input", (e) => {
+  const val = parseFloat(e.target.value);
+  document.getElementById("master-mid-val").textContent = `${val.toFixed(1)} dB`;
+  if (masterMidEq) masterMidEq.gain.value = val;
+  emitNativeBridgeCommand("setBiquadGain", { stage: "masterMid", gainDb: val });
+});
+
+document.getElementById("master-high").addEventListener("input", (e) => {
+  const val = parseFloat(e.target.value);
+  document.getElementById("master-high-val").textContent = `${val.toFixed(1)} dB`;
+  if (masterHighEq) masterHighEq.gain.value = val;
+  emitNativeBridgeCommand("setBiquadGain", { stage: "masterHigh", gainDb: val });
+});
+
 document.getElementById("comp-thresh").addEventListener("input", (e) => {
   const val = parseFloat(e.target.value);
   document.getElementById("comp-thresh-val").textContent = `${val} dB`;
@@ -254,7 +320,7 @@ const MIDI_NOTES = [
 ];
 
 // =========================================================
-// CLASE PISTA (AUDIO / MIDI + STEMS + ANÁLISIS IA)
+// CLASE PISTA (DSP BIQUAD/IIR + SEPARACIÓN DE FUENTES STEMS)
 // =========================================================
 let trackCounter = 1;
 
@@ -268,6 +334,7 @@ class Track {
     this.muted = false;
     this.solo = false;
 
+    // Stems: "full" | "vocal" | "drums" | "bass" | "instrumental"
     this.stemMode = "full";
     this.stemIntensity = 1.0;
     this.analysis = null;
@@ -294,7 +361,7 @@ class Track {
 
       this.lowFilter = audioCtx.createBiquadFilter();
       this.lowFilter.type = "lowshelf";
-      this.lowFilter.frequency.value = 180;
+      this.lowFilter.frequency.value = 160;
       this.lowFilter.gain.value = 0;
 
       this.midFilter = audioCtx.createBiquadFilter();
@@ -305,7 +372,7 @@ class Track {
 
       this.highFilter = audioCtx.createBiquadFilter();
       this.highFilter.type = "highshelf";
-      this.highFilter.frequency.value = 3200;
+      this.highFilter.frequency.value = 3400;
       this.highFilter.gain.value = 0;
 
       this.stemGain = audioCtx.createGain();
@@ -339,16 +406,25 @@ class Track {
     let stemMul = 1.0;
 
     if (this.stemMode === "vocal") {
-      lowDb = -22 * t;
-      midDb = 9 * t;
-      highDb = -6 * t;
+      // Aisla rango vocal (medios/presencia) atenuando sub-graves y brillo extremo
+      lowDb = -24 * t;
+      midDb = 10 * t;
+      highDb = -8 * t;
       stemMul = 1 - 0.35 * t;
     } else if (this.stemMode === "drums") {
-      lowDb = 8 * t;
-      midDb = -20 * t;
-      highDb = 8 * t;
+      // Realza transitorios graves (kick) y agudos (snare/hi-hats), recorta medios vocales
+      lowDb = 9 * t;
+      midDb = -22 * t;
+      highDb = 9 * t;
       stemMul = 1 - 0.25 * t;
+    } else if (this.stemMode === "bass") {
+      // Enfoca graves y sub-bajo (<= 160 Hz) recortando medios y agudos
+      lowDb = 11 * t;
+      midDb = -24 * t;
+      highDb = -24 * t;
+      stemMul = 1 - 0.2 * t;
     } else if (this.stemMode === "instrumental") {
+      // Atenúa rango vocal central preservando graves y armónicos instrumentales
       lowDb = 3 * t;
       midDb = -24 * t;
       highDb = 4 * t;
@@ -359,6 +435,41 @@ class Track {
     this.midFilter.gain.setTargetAtTime(midDb, audioCtx.currentTime, 0.02);
     this.highFilter.gain.setTargetAtTime(highDb, audioCtx.currentTime, 0.02);
     this.stemGain.gain.setTargetAtTime(Math.max(0.05, stemMul), audioCtx.currentTime, 0.02);
+  }
+
+  // Genera un nuevo AudioBuffer filtrado para el stem seleccionado (simula render de modelo/DSP)
+  renderStemBuffer(targetStem) {
+    if (!audioCtx || !this.audioBuffer) return null;
+
+    const srcData = this.audioBuffer.getChannelData(0);
+    const outBuffer = audioCtx.createBuffer(1, srcData.length, this.audioBuffer.sampleRate);
+    const outData = outBuffer.getChannelData(0);
+
+    // Filtro de 1er orden rápido para extracción de buffer de stem
+    let prev = 0;
+    const alphaLow = 0.08;
+    const alphaHigh = 0.85;
+
+    for (let i = 0; i < srcData.length; i++) {
+      const x = srcData[i];
+      const low = prev + alphaLow * (x - prev);
+      prev = low;
+      const high = x - low;
+
+      if (targetStem === "bass") {
+        outData[i] = low * 1.4;
+      } else if (targetStem === "drums") {
+        outData[i] = (low * 0.9 + high * 1.2) * (Math.abs(x) > 0.04 ? 1.15 : 0.45);
+      } else if (targetStem === "vocal") {
+        outData[i] = (x - low * 0.85) * 1.2;
+      } else if (targetStem === "instrumental") {
+        outData[i] = low * 1.1 + high * (alphaHigh > 0.5 ? 1.05 : 0.8);
+      } else {
+        outData[i] = x;
+      }
+    }
+
+    return outBuffer;
   }
 
   analyzeAudio() {
@@ -634,7 +745,7 @@ document.getElementById("btn-add-audio").addEventListener("click", () => addTrac
 document.getElementById("btn-add-midi").addEventListener("click", () => addTrack("midi"));
 
 // =========================================================
-// MÓDULO STEMS Y TRANSICIONES AUTOMÁTICAS (AI AUTO-MASHUP)
+// SEPARACIÓN DE FUENTES (STEMS) Y TRANSICIONES AUTOMÁTICAS
 // =========================================================
 document.querySelectorAll(".stem-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -645,7 +756,11 @@ document.querySelectorAll(".stem-btn").forEach((btn) => {
     track.stemMode = btn.dataset.stem;
     track.applyStemProfile();
     document.querySelectorAll(".stem-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    emitNativeBridgeCommand("setStemIsolation", { trackId: track.id, mode: track.stemMode });
+    emitNativeBridgeCommand("setStemIsolation", {
+      trackId: track.id,
+      stem: track.stemMode,
+      model: bridgeState.stemModel
+    });
     renderTracks();
   });
 });
@@ -659,6 +774,37 @@ document.getElementById("stem-intensity").addEventListener("input", async (e) =>
   track.ensureNodes();
   track.stemIntensity = val;
   track.applyStemProfile();
+});
+
+// Crea una nueva pista de audio con el stem extraído en buffer
+document.getElementById("btn-render-stem").addEventListener("click", async () => {
+  await initAudioEngine();
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "audio");
+  if (!track || !track.audioBuffer) {
+    document.getElementById("ai-status-text").textContent = "Selecciona una pista de audio con archivo cargado.";
+    return;
+  }
+
+  const stemName = track.stemMode === "full" ? "vocal" : track.stemMode;
+  const renderedBuf = track.renderStemBuffer(stemName);
+  if (!renderedBuf) return;
+
+  const newTrack = new Track("audio", `${track.name} [${stemName.toUpperCase()}]`);
+  newTrack.audioBuffer = renderedBuf;
+  newTrack.analyzeAudio();
+  newTrack.ensureNodes();
+  state.tracks.push(newTrack);
+
+  emitNativeBridgeCommand("extractStemToTrack", {
+    sourceTrack: track.id,
+    stem: stemName,
+    model: bridgeState.stemModel
+  });
+
+  selectTrack(newTrack.id);
+  renderTracks();
+  refreshAutoMixSelectors();
+  document.getElementById("ai-status-text").textContent = `Stem '${stemName}' extraído a nueva pista (${bridgeState.stemModel}).`;
 });
 
 const fromSelect = document.getElementById("automix-from");
@@ -725,7 +871,7 @@ document.getElementById("btn-trigger-automix").addEventListener("click", async (
   state.autoMix.toId = toTrack.id;
   state.autoMix.elapsedSec = 0;
 
-  aiStatusEl.textContent = `Transición IA activa: ${fromTrack.name} ➔ ${toTrack.name} (${state.autoMix.durationSec}s)`;
+  aiStatusEl.textContent = `Transición activa: ${fromTrack.name} ➔ ${toTrack.name} (${state.autoMix.durationSec}s)`;
   emitNativeBridgeCommand("triggerAutoTransition", {
     from: fromTrack.id,
     to: toTrack.id,
@@ -1211,6 +1357,7 @@ function mainLoop(now) {
 // INICIALIZACIÓN
 // =========================================================
 buildPianoKeys();
+updateBridgeBadge();
 addTrack("audio");
 addTrack("audio");
 addTrack("midi");
