@@ -611,3 +611,34 @@ body.mobile-preview .track-row {
   width: 100%;
   accent-color: var(--accent-green);
 }
+/* TEMA CÁLIDO (SIN BLANCO PURO PARA CUIDAR LA VISTA) */
+body.warm-tone {
+  --bg-oled: #090705;
+  --bg-panel: #14100c;
+  --bg-card: #1f1913;
+  --bg-track: #17120e;
+  --border: #382c21;
+  --text-main: #f5ede2;
+  --text-muted: #b09e8a;
+  --accent-green: #34d399;
+  --accent-blue: #fbbf24;
+  --accent-purple: #f97316;
+  --accent-red: #f87171;
+  --accent-amber: #fb923c;
+}
+
+body.warm-tone.mobile-preview {
+  background-color: #0d0a07;
+}
+
+body.warm-tone .track-lane,
+body.warm-tone .piano-grid-wrapper {
+  background: #100c09;
+}
+
+body.warm-tone .time-display,
+body.warm-tone .bridge-strip,
+body.warm-tone .track-toolbar,
+body.warm-tone .panel-header {
+  background: #0e0b08;
+}
