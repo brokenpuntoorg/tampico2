@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio DAW // 3 Decks, Multipista, MIDI, Stems & Auto-Mashup</title>
+  <title>Studio DAW // Multipista, MIDI, Stems, Auto-Mashup & Low Latency</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- BARRA SUPERIOR DE TRANSPORTE -->
   <header class="transport-bar">
     <div class="brand">
-      <h1>STUDIO DAW // AI MASHUP & MULTITRACK</h1>
+      <h1>STUDIO DAW // LOW-LATENCY & AI MASHUP</h1>
       <button id="btn-audio-init" class="btn-accent">Activar Audio</button>
     </div>
 
@@ -44,7 +44,8 @@
         <input type="file" id="global-file-input" accept="audio/*" hidden />
       </div>
       <div class="toolbar-right">
-        <span class="hint">Stems en tiempo real (Voz / Batería / Instrumental) • Auto-Mashup con intercambio de graves</span>
+        <button id="btn-toggle-latency" class="btn-small">⚡ Modo: Baja Latencia</button>
+        <span class="hint" id="latency-readout">Latencia: -- ms</span>
       </div>
     </div>
 
