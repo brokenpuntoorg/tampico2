@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Consola DJ Web Audio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>CONSOLA DJ // WEB AUDIO</h1>
+    <button id="btn-audio-init" class="btn-accent">Activar Motor de Audio</button>
+  </header>
+
+  <main class="console">
+    <!-- DECK A -->
+    <section class="deck" id="deck-a">
+      <div class="deck-header">
+        <span class="deck-badge">DECK A</span>
+        <label class="file-btn">
+          Cargar Pista
+          <input type="file" id="file-a" accept="audio/*" hidden />
+        </label>
+      </div>
+
+      <div class="track-info" id="title-a">Sin pista cargada</div>
+      <canvas id="wave-a" class="waveform" width="400" height="70"></canvas>
+
+      <div class="time-row">
+        <span id="time-a">00:00 / 00:00</span>
+        <span id="pitch-val-a">1.00x</span>
+      </div>
+
+      <div class="transport">
+        <button id="play-a" class="btn-control">Play / Pausa</button>
+        <button id="cue-a" class="btn-control">Cue (Inicio)</button>
+      </div>
+
+      <div class="slider-group">
+        <label>Velocidad / Pitch</label>
+        <input type="range" id="rate-a" min="0.8" max="1.2" step="0.01" value="1" />
+      </div>
+    </section>
+
+    <!-- MIXER CENTRAL -->
+    <section class="mixer">
+      <div class="mixer-channels">
+        <!-- Canal A -->
+        <div class="channel">
+          <h3>CH A</h3>
+          <label>Agudos <input type="range" id="high-a" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Medios <input type="range" id="mid-a" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Graves <input type="range" id="low-a" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Volumen <input type="range" id="vol-a" min="0" max="1" step="0.01" value="0.85" /></label>
+        </div>
+
+        <!-- Canal B -->
+        <div class="channel">
+          <h3>CH B</h3>
+          <label>Agudos <input type="range" id="high-b" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Medios <input type="range" id="mid-b" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Graves <input type="range" id="low-b" min="-24" max="12" step="0.5" value="0" /></label>
+          <label>Volumen <input type="range" id="vol-b" min="0" max="1" step="0.01" value="0.85" /></label>
+        </div>
+      </div>
+
+      <div class="master-section">
+        <label>Master Out</label>
+        <input type="range" id="master-vol" min="0" max="1" step="0.01" value="0.9" />
+      </div>
+
+      <div class="crossfader-section">
+        <div class="cf-labels">
+          <span>A</span>
+          <span>CROSSFADER</span>
+          <span>B</span>
+        </div>
+        <input type="range" id="crossfader" min="0" max="1" step="0.01" value="0.5" />
+      </div>
+    </section>
+
+    <!-- DECK B -->
+    <section class="deck" id="deck-b">
+      <div class="deck-header">
+        <span class="deck-badge">DECK B</span>
+        <label class="file-btn">
+          Cargar Pista
+          <input type="file" id="file-b" accept="audio/*" hidden />
+        </label>
+      </div>
+
+      <div class="track-info" id="title-b">Sin pista cargada</div>
+      <canvas id="wave-b" class="waveform" width="400" height="70"></canvas>
+
+      <div class="time-row">
+        <span id="time-b">00:00 / 00:00</span>
+        <span id="pitch-val-b">1.00x</span>
+      </div>
+
+      <div class="transport">
+        <button id="play-b" class="btn-control">Play / Pausa</button>
+        <button id="cue-b" class="btn-control">Cue (Inicio)</button>
+      </div>
+
+      <div class="slider-group">
+        <label>Velocidad / Pitch</label>
+        <input type="range" id="rate-b" min="0.8" max="1.2" step="0.01" value="1" />
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
