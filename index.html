@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio DAW // Multiplataforma (Flutter/RN Bridge + Low-Latency DSP)</title>
+  <title>Studio DAW // C++ DSP Core & Source Separation</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- BARRA SUPERIOR DE TRANSPORTE -->
   <header class="transport-bar">
     <div class="brand">
-      <h1>STUDIO DAW // DSP & MULTIPLATFORM</h1>
+      <h1>STUDIO DAW // C++ DSP & STEMS</h1>
       <button id="btn-audio-init" class="btn-accent">Activar Audio</button>
     </div>
 
@@ -45,6 +45,14 @@
       </div>
       <div class="toolbar-right">
         <label class="inline-ctrl">
+          DSP C++:
+          <select id="dsp-lib-select">
+            <option value="juce" selected>JUCE DSP (IIR/Gain/Comp)</option>
+            <option value="biquad-cpp">Custom Biquad C++ + FFT</option>
+            <option value="webaudio">Web Audio BiquadNode</option>
+          </select>
+        </label>
+        <label class="inline-ctrl">
           UI Target:
           <select id="ui-target-select">
             <option value="web" selected>Web (Web Audio API)</option>
@@ -58,9 +66,9 @@
       </div>
     </div>
 
-    <!-- MONITOR DE PUENTE NATIVO (FLUTTER / REACT NATIVE -> C++ AUDIO ENGINE) -->
+    <!-- MONITOR DE PUENTE NATIVO Y DSP -->
     <div class="bridge-strip">
-      <span class="bridge-badge" id="bridge-arch-label">ENGINE: Web Audio API (interactive)</span>
+      <span class="bridge-badge" id="bridge-arch-label">DSP: JUCE IIR/Gain • ENGINE: Web Audio API</span>
       <code class="bridge-log" id="bridge-log">Bridge listo: esperando eventos de control...</code>
     </div>
 
@@ -76,7 +84,7 @@
       <div class="tracks-scroll" id="tracks-container"></div>
     </section>
 
-    <!-- PANEL INFERIOR: EDITOR MIDI + MASHUPS & IA + MASTER FX -->
+    <!-- PANEL INFERIOR: EDITOR MIDI + SEPARACIÓN DE FUENTES & MASHUPS + MASTER FX -->
     <section class="bottom-dock">
       <!-- EDITOR MIDI -->
       <div class="piano-roll-panel">
@@ -103,23 +111,108 @@
         </div>
       </div>
 
-      <!-- MASHUPS E IA: STEMS & TRANSICIONES AUTOMÁTICAS -->
+      <!-- SEPARACIÓN DE FUENTES Y MASHUPS -->
       <section class="ai-mashup-panel">
-        <h2>MASHUPS E IA</h2>
+        <h2>SEPARACIÓN DE FUENTES & MASHUPS</h2>
 
         <div class="fx-module">
-          <h3>SEPARACIÓN DE STEMS (PISTA ACTIVA)</h3>
-          <p class="ai-sub" id="stem-target-label">Pista: Ninguna seleccionada</p>
+          <h3>AISLAMIENTO DE STEMS (PISTA ACTIVA)</h3>
+          <div class="automix-row">
+            <p class="ai-sub" id="stem-target-label">Pista: Ninguna</p>
+            <label class="inline-ctrl">
+              Modelo:
+              <select id="stem-model-select">
+                <option value="spectral-dsp" selected>Espectral DSP (Tiempo real)</option>
+                <option value="demucs-onnx">Demucs (ONNX / C++)</option>
+                <option value="spleeter-coreml">Spleeter (CoreML / TFLite)</option>
+              </select>
+            </label>
+          </div>
           <div class="stem-grid">
             <button class="stem-btn active" data-stem="full">Full Mix</button>
             <button class="stem-btn" data-stem="vocal">Voz</button>
-            <button class="stem-btn" data-stem="drums">Batería</button>
+            <button class="stem-btn" data-stem="drums">Batería / Ritmo</button>
+            <button class="stem-btn" data-stem="bass">Bajo</button>
             <button class="stem-btn" data-stem="instrumental">Instrumental</button>
+            <button id="btn-render-stem" class="btn-small">Separar Stem</button>
           </div>
           <label>
-            Intensidad del Stem: <span id="stem-intensity-val">100%</span>
+            Intensidad / EQ Bandas: <span id="stem-intensity-val">100%</span>
             <input type="range" id="stem-intensity" min="0" max="1" step="0.01" value="1" />
           </label>
         </div>
 
-        <div
+        <div class="fx-module">
+          <h3>TRANSICIONES AUTOMÁTICAS (AUTO-MIX)</h3>
+          <div class="automix-row">
+            <label class="inline-ctrl">
+              De:
+              <select id="automix-from"></select>
+            </label>
+            <label class="inline-ctrl">
+              A:
+              <select id="automix-to"></select>
+            </label>
+          </div>
+          <label>
+            Duración Transición: <span id="automix-dur-val">4.0 s</span>
+            <input type="range" id="automix-duration" min="1.5" max="10" step="0.5" value="4" />
+          </label>
+          <div class="automix-actions">
+            <button id="btn-analyze-tracks" class="btn-small">Analizar Pistas</button>
+            <button id="btn-trigger-automix" class="btn-accent btn-small">⚡ Transición Auto</button>
+          </div>
+          <div class="ai-status" id="ai-status-text">Listo para analizar energía y ritmo.</div>
+        </div>
+      </section>
+
+      <!-- RACK DE EFECTOS MASTER (EQ 3 BANDAS + COMPRESOR + REVERB) -->
+      <aside class="fx-rack">
+        <h2>MASTER DSP & FX RACK</h2>
+
+        <div class="fx-module">
+          <h3>EQ & GANANCIA (BIQUAD / IIR)</h3>
+          <label>
+            Graves (Low Shelf): <span id="master-low-val">0.0 dB</span>
+            <input type="range" id="master-low" min="-24" max="12" step="0.5" value="0" />
+          </label>
+          <label>
+            Medios (Peaking 1.2k): <span id="master-mid-val">0.0 dB</span>
+            <input type="range" id="master-mid" min="-24" max="12" step="0.5" value="0" />
+          </label>
+          <label>
+            Agudos (High Shelf): <span id="master-high-val">0.0 dB</span>
+            <input type="range" id="master-high" min="-24" max="12" step="0.5" value="0" />
+          </label>
+        </div>
+
+        <div class="fx-module">
+          <h3>COMPRESOR & REVERB</h3>
+          <label>
+            Threshold: <span id="comp-thresh-val">-18 dB</span>
+            <input type="range" id="comp-thresh" min="-50" max="0" step="1" value="-18" />
+          </label>
+          <label>
+            Ratio: <span id="comp-ratio-val">4:1</span>
+            <input type="range" id="comp-ratio" min="1" max="20" step="0.5" value="4" />
+          </label>
+          <label>
+            Reverb (Dry / Wet): <span id="rev-mix-val">20%</span>
+            <input type="range" id="rev-mix" min="0" max="1" step="0.01" value="0.2" />
+          </label>
+        </div>
+
+        <div class="fx-module">
+          <h3>GANANCIA MASTER</h3>
+          <label>
+            Volumen General: <span id="master-vol-val">90%</span>
+            <input type="range" id="master-vol" min="0" max="1" step="0.01" value="0.9" />
+          </label>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
