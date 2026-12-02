@@ -14,7 +14,6 @@ function initAudioEngine() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AudioCtx();
 
-    // Bus suma de todas las pistas
     masterBus = audioCtx.createGain();
 
     // 1. Compresor Dinámico
@@ -25,7 +24,7 @@ function initAudioEngine() {
     compressorNode.attack.value = 0.005;
     compressorNode.release.value = 0.2;
 
-    // 2. Reverb Algorítmica (Impulse Response sintética)
+    // 2. Reverb Algorítmica
     convolverNode = audioCtx.createConvolver();
     convolverNode.buffer = createImpulseResponse(2.2, 2.5);
 
@@ -38,7 +37,6 @@ function initAudioEngine() {
     masterOutGain = audioCtx.createGain();
     masterOutGain.gain.value = 0.9;
 
-    // Cadena de señal: MasterBus -> Compresor -> (Dry + Convolver/Wet) -> MasterOut -> Destino
     masterBus.connect(compressorNode);
     compressorNode.connect(dryGain);
     compressorNode.connect(convolverNode);
@@ -53,7 +51,6 @@ function initAudioEngine() {
   }
 }
 
-// Genera una respuesta al impulso estéreo para la Reverb sin archivos externos
 function createImpulseResponse(duration, decay) {
   const sampleRate = audioCtx.sampleRate;
   const length = sampleRate * duration;
@@ -102,7 +99,7 @@ document.getElementById("master-vol").addEventListener("input", (e) => {
 });
 
 // =========================================================
-// ESTADO GLOBAL DEL PROYECTO Y TRANSPORTE
+// ESTADO GLOBAL DEL PROYECTO, STEMS Y AUTO-MASHUP
 // =========================================================
 const state = {
   bpm: 120,
@@ -110,18 +107,25 @@ const state = {
   loopEnabled: true,
   isPlaying: false,
   isRecording: false,
-  playheadBeat: 0, // Posición actual en beats (negras)
+  playheadBeat: 0,
   lastFrameTime: 0,
   lastTriggeredStep: -1,
   tracks: [],
   selectedTrackId: null,
   armedTrackId: null,
   mediaRecorder: null,
-  recordedChunks: []
+  recordedChunks: [],
+  autoMix: {
+    active: false,
+    fromId: null,
+    toId: null,
+    durationSec: 4.0,
+    elapsedSec: 0
+  }
 };
 
 function getTotalLoopBeats() {
-  return state.loopBars * 4; // Compás 4/4
+  return state.loopBars * 4;
 }
 
 function beatsToSeconds(beats) {
@@ -132,7 +136,6 @@ function secondsToBeats(seconds) {
   return (seconds * state.bpm) / 60;
 }
 
-// Notas MIDI para el Piano Roll (1 octava cromática: C5 down to C4)
 const MIDI_NOTES = [
   { name: "C5", freq: 523.25, black: false },
   { name: "B4", freq: 493.88, black: false },
@@ -150,7 +153,7 @@ const MIDI_NOTES = [
 ];
 
 // =========================================================
-// CLASE PISTA (AUDIO O MIDI)
+// CLASE PISTA CON SEPARACIÓN ESPECTRAL DE STEMS (VOZ / DRUMS / INST)
 // =========================================================
 let trackCounter = 1;
 
@@ -164,31 +167,146 @@ class Track {
     this.muted = false;
     this.solo = false;
 
+    // Estado de Stems e IA
+    this.stemMode = "full"; // "full" | "vocal" | "drums" | "instrumental"
+    this.stemIntensity = 1.0;
+    this.analysis = null; // { peakSec, rmsEnergy, energyProfile }
+
     // Datos de Audio
     this.audioBuffer = null;
     this.activeSource = null;
 
-    // Datos MIDI (matriz de pasos en semicorcheas: 16 pasos por compás)
+    // Datos MIDI
     this.waveType = "triangle";
-    this.midiNotes = []; // [{ step: 0, noteIdx: 12, lengthSteps: 2 }]
+    this.midiNotes = [];
 
-    // Nodos Web Audio por canal
+    // Nodos de audio del canal
+    this.inputNode = null;
+    this.lowFilter = null;
+    this.midFilter = null;
+    this.highFilter = null;
+    this.stemGain = null;
     this.gainNode = null;
     this.panNode = null;
   }
 
   ensureNodes() {
     initAudioEngine();
-    if (!this.gainNode) {
+    if (!this.inputNode) {
+      this.inputNode = audioCtx.createGain();
+
+      // Filtros para separación espectral de stems (Voz / Batería / Instrumental) y Auto-Mix
+      this.lowFilter = audioCtx.createBiquadFilter();
+      this.lowFilter.type = "lowshelf";
+      this.lowFilter.frequency.value = 180;
+      this.lowFilter.gain.value = 0;
+
+      this.midFilter = audioCtx.createBiquadFilter();
+      this.midFilter.type = "peaking";
+      this.midFilter.frequency.value = 1200;
+      this.midFilter.Q.value = 1.1;
+      this.midFilter.gain.value = 0;
+
+      this.highFilter = audioCtx.createBiquadFilter();
+      this.highFilter.type = "highshelf";
+      this.highFilter.frequency.value = 3200;
+      this.highFilter.gain.value = 0;
+
+      this.stemGain = audioCtx.createGain();
+      this.stemGain.gain.value = 1.0;
+
       this.gainNode = audioCtx.createGain();
       this.gainNode.gain.value = this.volume;
 
       this.panNode = audioCtx.createStereoPanner();
       this.panNode.pan.value = this.pan;
 
+      // Cadena: Input -> Low -> Mid -> High -> StemGain -> ChannelGain -> Pan -> MasterBus
+      this.inputNode.connect(this.lowFilter);
+      this.lowFilter.connect(this.midFilter);
+      this.midFilter.connect(this.highFilter);
+      this.highFilter.connect(this.stemGain);
+      this.stemGain.connect(this.gainNode);
       this.gainNode.connect(this.panNode);
       this.panNode.connect(masterBus);
+
+      this.applyStemProfile();
     }
+  }
+
+  applyStemProfile() {
+    if (!this.lowFilter || state.autoMix.active) return;
+    const t = this.stemIntensity;
+
+    // Reinicio neutro
+    let lowDb = 0;
+    let midDb = 0;
+    let highDb = 0;
+    let stemMul = 1.0;
+
+    if (this.stemMode === "vocal") {
+      // Realza banda vocal (medios/presencia) y atenúa graves profundos y brillo extremo
+      lowDb = -22 * t;
+      midDb = 9 * t;
+      highDb = -6 * t;
+      stemMul = 1 - 0.35 * t;
+    } else if (this.stemMode === "drums") {
+      // Realza golpe de bombo (graves) y ataque percusivo (agudos), reduce medios vocales
+      lowDb = 8 * t;
+      midDb = -20 * t;
+      highDb = 8 * t;
+      stemMul = 1 - 0.25 * t;
+    } else if (this.stemMode === "instrumental") {
+      // Atenúa la banda vocal central manteniendo graves y brillo instrumental
+      lowDb = 3 * t;
+      midDb = -24 * t;
+      highDb = 4 * t;
+      stemMul = 1 - 0.2 * t;
+    }
+
+    this.lowFilter.gain.setTargetAtTime(lowDb, audioCtx.currentTime, 0.03);
+    this.midFilter.gain.setTargetAtTime(midDb, audioCtx.currentTime, 0.03);
+    this.highFilter.gain.setTargetAtTime(highDb, audioCtx.currentTime, 0.03);
+    this.stemGain.gain.setTargetAtTime(Math.max(0.05, stemMul), audioCtx.currentTime, 0.03);
+  }
+
+  analyzeAudio() {
+    if (!this.audioBuffer) {
+      this.analysis = { peakSec: 0, rmsEnergy: 0.4, energyProfile: [] };
+      return this.analysis;
+    }
+
+    const data = this.audioBuffer.getChannelData(0);
+    const segments = 32;
+    const blockSize = Math.max(1, Math.floor(data.length / segments));
+    const profile = [];
+    let maxRms = 0;
+    let peakBlock = 0;
+    let sumRms = 0;
+
+    for (let i = 0; i < segments; i++) {
+      let sumSq = 0;
+      const start = i * blockSize;
+      const end = Math.min(data.length, start + blockSize);
+      for (let j = start; j < end; j++) {
+        sumSq += data[j] * data[j];
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+      profile.push(rms);
+      sumRms += rms;
+      if (rms > maxRms) {
+        maxRms = rms;
+        peakBlock = i;
+      }
+    }
+
+    const peakSec = (peakBlock / segments) * this.audioBuffer.duration;
+    this.analysis = {
+      peakSec,
+      rmsEnergy: sumRms / segments,
+      energyProfile: profile.map((v) => (maxRms > 0 ? v / maxRms : 0))
+    };
+    return this.analysis;
   }
 
   isAudible() {
@@ -212,7 +330,7 @@ class Track {
 
     this.activeSource = audioCtx.createBufferSource();
     this.activeSource.buffer = this.audioBuffer;
-    this.activeSource.connect(this.gainNode);
+    this.activeSource.connect(this.inputNode);
     this.activeSource.start(0, offsetSec);
   }
 
@@ -237,14 +355,13 @@ class Track {
     osc.type = this.waveType;
     osc.frequency.setValueAtTime(note.freq, audioCtx.currentTime);
 
-    // Envolvente ADSR rápida para evitar clics
     const now = audioCtx.currentTime;
     env.gain.setValueAtTime(0.001, now);
     env.gain.linearRampToValueAtTime(0.35, now + 0.015);
     env.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
 
     osc.connect(env);
-    env.connect(this.gainNode);
+    env.connect(this.inputNode);
 
     osc.start(now);
     osc.stop(now + durationSec + 0.02);
@@ -252,7 +369,7 @@ class Track {
 }
 
 // =========================================================
-// GESTIÓN DE PISTAS Y RENDERIZADO UI
+// GESTIÓN DE PISTAS Y UI
 // =========================================================
 const tracksContainer = document.getElementById("tracks-container");
 const globalFileInput = document.getElementById("global-file-input");
@@ -264,7 +381,6 @@ function addTrack(type) {
   const label = type === "audio" ? `Audio ${count}` : `Sinte MIDI ${count}`;
   const track = new Track(type, label);
 
-  // Patrón MIDI inicial de ejemplo en la primera pista MIDI
   if (type === "midi" && count === 1) {
     track.midiNotes = [
       { step: 0, noteIdx: 12, lengthSteps: 2 },
@@ -277,6 +393,7 @@ function addTrack(type) {
   state.tracks.push(track);
   selectTrack(track.id);
   renderTracks();
+  refreshAutoMixSelectors();
 }
 
 function selectTrack(id) {
@@ -284,6 +401,17 @@ function selectTrack(id) {
   const track = state.tracks.find((t) => t.id === id);
   const titleEl = document.getElementById("midi-editor-title");
   const waveSelect = document.getElementById("midi-wave-type");
+  const stemLabel = document.getElementById("stem-target-label");
+  const stemSlider = document.getElementById("stem-intensity");
+
+  if (track) {
+    stemLabel.textContent = `Pista: ${track.name} (${track.type.toUpperCase()})`;
+    stemSlider.value = track.stemIntensity;
+    document.getElementById("stem-intensity-val").textContent = `${Math.round(track.stemIntensity * 100)}%`;
+    document.querySelectorAll(".stem-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.stem === track.stemMode);
+    });
+  }
 
   if (track && track.type === "midi") {
     titleEl.textContent = `EDITOR MIDI (PIANO ROLL) — ${track.name}`;
@@ -305,11 +433,12 @@ function renderTracks() {
     row.addEventListener("click", () => selectTrack(track.id));
 
     const isArmed = state.armedTrackId === track.id;
+    const stemTag = track.stemMode !== "full" ? ` [${track.stemMode.toUpperCase()}]` : "";
 
     row.innerHTML = `
       <div class="track-header">
         <div class="track-top">
-          <span class="track-title">${track.name}</span>
+          <span class="track-title">${track.name}${stemTag}</span>
           <span class="badge-type ${track.type === "audio" ? "badge-audio" : "badge-midi"}">
             ${track.type.toUpperCase()}
           </span>
@@ -341,7 +470,6 @@ function renderTracks() {
       </div>
     `;
 
-    // Eventos de controles de pista
     row.querySelector(".mute").addEventListener("click", (e) => {
       e.stopPropagation();
       track.muted = !track.muted;
@@ -398,13 +526,153 @@ globalFileInput.addEventListener("change", async (e) => {
   const arrayBuffer = await file.arrayBuffer();
   pendingAudioTrack.audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
   pendingAudioTrack.name = file.name.replace(/\.[^/.]+$/, "");
+  pendingAudioTrack.analyzeAudio();
   pendingAudioTrack = null;
   e.target.value = "";
   renderTracks();
+  refreshAutoMixSelectors();
 });
 
 document.getElementById("btn-add-audio").addEventListener("click", () => addTrack("audio"));
 document.getElementById("btn-add-midi").addEventListener("click", () => addTrack("midi"));
+
+// =========================================================
+// MÓDULO STEMS Y TRANSICIONES AUTOMÁTICAS (AI AUTO-MASHUP)
+// =========================================================
+document.querySelectorAll(".stem-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const track = state.tracks.find((t) => t.id === state.selectedTrackId);
+    if (!track) return;
+    track.ensureNodes();
+    track.stemMode = btn.dataset.stem;
+    track.applyStemProfile();
+    document.querySelectorAll(".stem-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderTracks();
+  });
+});
+
+document.getElementById("stem-intensity").addEventListener("input", (e) => {
+  const val = parseFloat(e.target.value);
+  document.getElementById("stem-intensity-val").textContent = `${Math.round(val * 100)}%`;
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId);
+  if (!track) return;
+  track.ensureNodes();
+  track.stemIntensity = val;
+  track.applyStemProfile();
+});
+
+const fromSelect = document.getElementById("automix-from");
+const toSelect = document.getElementById("automix-to");
+const aiStatusEl = document.getElementById("ai-status-text");
+
+function refreshAutoMixSelectors() {
+  const prevFrom = fromSelect.value;
+  const prevTo = toSelect.value;
+
+  fromSelect.innerHTML = "";
+  toSelect.innerHTML = "";
+
+  state.tracks.forEach((t, idx) => {
+    const optFrom = new Option(t.name, t.id);
+    const optTo = new Option(t.name, t.id);
+    fromSelect.add(optFrom);
+    toSelect.add(optTo);
+    if (!prevFrom && idx === 0) fromSelect.value = t.id;
+    if (!prevTo && idx === 1) toSelect.value = t.id;
+  });
+
+  if (prevFrom && state.tracks.some((t) => t.id === prevFrom)) fromSelect.value = prevFrom;
+  if (prevTo && state.tracks.some((t) => t.id === prevTo)) toSelect.value = prevTo;
+}
+
+document.getElementById("automix-duration").addEventListener("input", (e) => {
+  const dur = parseFloat(e.target.value);
+  state.autoMix.durationSec = dur;
+  document.getElementById("automix-dur-val").textContent = `${dur.toFixed(1)} s`;
+});
+
+document.getElementById("btn-analyze-tracks").addEventListener("click", () => {
+  if (state.tracks.length === 0) return;
+  const summaries = state.tracks.map((t) => {
+    const info = t.analyzeAudio();
+    return `${t.name}: pico ${info.peakSec.toFixed(1)}s`;
+  });
+  aiStatusEl.textContent = `Análisis listo • ${summaries.join(" | ")}`;
+});
+
+document.getElementById("btn-trigger-automix").addEventListener("click", () => {
+  initAudioEngine();
+  const fromTrack = state.tracks.find((t) => t.id === fromSelect.value);
+  const toTrack = state.tracks.find((t) => t.id === toSelect.value);
+
+  if (!fromTrack || !toTrack || fromTrack.id === toTrack.id) {
+    aiStatusEl.textContent = "Selecciona dos pistas distintas para la transición.";
+    return;
+  }
+
+  fromTrack.ensureNodes();
+  toTrack.ensureNodes();
+
+  // Asegura que la pista entrante sea audible y comience sincronizada
+  toTrack.muted = false;
+  toTrack.solo = false;
+  toTrack.updateGain();
+  if (toTrack.type === "audio" && toTrack.audioBuffer) {
+    toTrack.startAudioPlayback(state.playheadBeat);
+  }
+
+  state.autoMix.active = true;
+  state.autoMix.fromId = fromTrack.id;
+  state.autoMix.toId = toTrack.id;
+  state.autoMix.elapsedSec = 0;
+
+  aiStatusEl.textContent = `Transición IA activa: ${fromTrack.name} ➔ ${toTrack.name} (${state.autoMix.durationSec}s)`;
+
+  if (!state.isPlaying) {
+    startPlayback();
+  }
+});
+
+function processAutoMix(deltaSec) {
+  if (!state.autoMix.active) return;
+
+  state.autoMix.elapsedSec += deltaSec;
+  const progress = Math.min(1, state.autoMix.elapsedSec / state.autoMix.durationSec);
+
+  const fromTrack = state.tracks.find((t) => t.id === state.autoMix.fromId);
+  const toTrack = state.tracks.find((t) => t.id === state.autoMix.toId);
+
+  if (fromTrack && toTrack) {
+    // Curva de potencia constante + intercambio de graves (Bass Swap) en el punto medio
+    const gainFrom = Math.cos(progress * 0.5 * Math.PI);
+    const gainTo = Math.cos((1 - progress) * 0.5 * Math.PI);
+
+    if (fromTrack.gainNode) fromTrack.gainNode.gain.value = fromTrack.volume * gainFrom;
+    if (toTrack.gainNode) toTrack.gainNode.gain.value = toTrack.volume * gainTo;
+
+    if (fromTrack.lowFilter && toTrack.lowFilter) {
+      fromTrack.lowFilter.gain.value = -18 * progress;
+      toTrack.lowFilter.gain.value = -18 * (1 - progress);
+    }
+  }
+
+  if (progress >= 1) {
+    state.autoMix.active = false;
+    if (fromTrack) {
+      fromTrack.muted = true;
+      fromTrack.updateGain();
+      if (fromTrack.lowFilter) fromTrack.lowFilter.gain.value = 0;
+      fromTrack.applyStemProfile();
+    }
+    if (toTrack) {
+      if (toTrack.gainNode) toTrack.gainNode.gain.value = toTrack.volume;
+      if (toTrack.lowFilter) toTrack.lowFilter.gain.value = 0;
+      toTrack.applyStemProfile();
+    }
+    renderTracks();
+    aiStatusEl.textContent = `Transición completada a ${toTrack ? toTrack.name : "destino"}.`;
+  }
+}
 
 // =========================================================
 // GRABACIÓN DE AUDIO EN VIVO (MICRÓFONO)
@@ -438,6 +706,7 @@ btnRecord.addEventListener("click", async () => {
       const blob = new Blob(state.recordedChunks, { type: "audio/webm" });
       const arrayBuffer = await blob.arrayBuffer();
       targetTrack.audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+      targetTrack.analyzeAudio();
       stream.getTracks().forEach((t) => t.stop());
       renderTracks();
     };
@@ -486,6 +755,7 @@ function startPlayback() {
 
 function pausePlayback() {
   state.isPlaying = false;
+  state.autoMix.active = false;
   btnPlay.classList.remove("active");
   btnPlay.textContent = "▶ Play";
   state.tracks.forEach((t) => t.stopAudioPlayback());
@@ -525,7 +795,6 @@ document.getElementById("loop-bars").addEventListener("change", (e) => {
   drawPianoRoll();
 });
 
-// Salto en la regla de tiempo
 document.getElementById("ruler-wrapper").addEventListener("click", (e) => {
   const rect = e.currentTarget.getBoundingClientRect();
   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -581,11 +850,10 @@ pianoGridCanvas.addEventListener("click", (e) => {
   const xRatio = (e.clientX - rect.left) / rect.width;
   const yRatio = (e.clientY - rect.top) / rect.height;
 
-  const totalSteps = getTotalLoopBeats() * 4; // 16 pasos por compás
+  const totalSteps = getTotalLoopBeats() * 4;
   const step = Math.floor(xRatio * totalSteps);
   const noteIdx = Math.floor(yRatio * MIDI_NOTES.length);
 
-  // Si ya existe una nota en esa celda, la borra; si no, la crea
   const existingIndex = track.midiNotes.findIndex(
     (n) => n.noteIdx === noteIdx && step >= n.step && step < n.step + n.lengthSteps
   );
@@ -623,7 +891,6 @@ function drawPianoRoll() {
   const stepW = width / totalSteps;
   const rowH = height / MIDI_NOTES.length;
 
-  // Fondo por filas
   MIDI_NOTES.forEach((note, idx) => {
     pianoCtx.fillStyle = note.black ? "#09090d" : "#0e0e14";
     pianoCtx.fillRect(0, idx * rowH, width, rowH);
@@ -631,7 +898,6 @@ function drawPianoRoll() {
     pianoCtx.strokeRect(0, idx * rowH, width, rowH);
   });
 
-  // Líneas verticales de rejilla
   for (let s = 0; s < totalSteps; s++) {
     pianoCtx.strokeStyle = s % 16 === 0 ? "#383846" : s % 4 === 0 ? "#24242e" : "#14141a";
     pianoCtx.beginPath();
@@ -640,7 +906,6 @@ function drawPianoRoll() {
     pianoCtx.stroke();
   }
 
-  // Notas de la pista MIDI seleccionada
   const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
   if (track) {
     track.midiNotes.forEach((n) => {
@@ -649,7 +914,6 @@ function drawPianoRoll() {
     });
   }
 
-  // Cabezal de reproducción
   const playX = (state.playheadBeat / getTotalLoopBeats()) * width;
   pianoCtx.strokeStyle = "#10b981";
   pianoCtx.lineWidth = 2;
@@ -661,7 +925,7 @@ function drawPianoRoll() {
 }
 
 // =========================================================
-// DIBUJO DE REGLA Y FORMAS DE ONDA / CLIPS EN PISTAS
+// DIBUJO DE REGLA Y FORMAS DE ONDA
 // =========================================================
 const rulerCanvas = document.getElementById("timeline-ruler");
 const rulerCtx = rulerCanvas.getContext("2d");
@@ -674,7 +938,6 @@ function drawRuler() {
   const totalBeats = getTotalLoopBeats();
   const beatW = width / totalBeats;
 
-  // Zona de bucle resaltada
   if (state.loopEnabled) {
     rulerCtx.fillStyle = "rgba(16, 185, 129, 0.12)";
     rulerCtx.fillRect(0, 0, width, height);
@@ -697,7 +960,6 @@ function drawRuler() {
     }
   }
 
-  // Triángulo indicador de cabezal
   const playX = (state.playheadBeat / totalBeats) * width;
   rulerCtx.fillStyle = "#10b981";
   rulerCtx.fillRect(playX - 1, 0, 2, height);
@@ -716,7 +978,6 @@ function drawAllTrackLanes() {
 
     ctx.clearRect(0, 0, width, height);
 
-    // Rejilla de compases
     const beatW = width / totalBeats;
     for (let b = 0; b < totalBeats; b++) {
       ctx.strokeStyle = b % 4 === 0 ? "#24242e" : "#121217";
@@ -726,7 +987,6 @@ function drawAllTrackLanes() {
       ctx.stroke();
     }
 
-    // Clip de Audio (Forma de onda)
     if (track.type === "audio" && track.audioBuffer) {
       const clipRatio = Math.min(1, track.audioBuffer.duration / totalDurationSec);
       const clipWidth = width * clipRatio;
@@ -754,7 +1014,6 @@ function drawAllTrackLanes() {
       }
     }
 
-    // Clip MIDI (Vista previa de notas)
     if (track.type === "midi" && track.midiNotes.length > 0) {
       const totalSteps = totalBeats * 4;
       const stepW = width / totalSteps;
@@ -771,7 +1030,6 @@ function drawAllTrackLanes() {
       });
     }
 
-    // Cabezal de reproducción
     const playX = (state.playheadBeat / totalBeats) * width;
     ctx.strokeStyle = "#10b981";
     ctx.beginPath();
@@ -782,17 +1040,18 @@ function drawAllTrackLanes() {
 }
 
 // =========================================================
-// BUCLE PRINCIPAL DE SINCRONIZACIÓN (AUDIO + MIDI + VISUAL)
+// BUCLE PRINCIPAL DE SINCRONIZACIÓN
 // =========================================================
 function mainLoop(now) {
   if (state.isPlaying) {
     const deltaSec = (now - state.lastFrameTime) / 1000;
     state.lastFrameTime = now;
 
+    processAutoMix(deltaSec);
+
     state.playheadBeat += secondsToBeats(deltaSec);
     const totalBeats = getTotalLoopBeats();
 
-    // Disparador de notas MIDI en tiempo real (16 pasos por compás)
     const currentStep = Math.floor(state.playheadBeat * 4);
     if (currentStep !== state.lastTriggeredStep && currentStep < totalBeats * 4) {
       state.lastTriggeredStep = currentStep;
@@ -807,7 +1066,6 @@ function mainLoop(now) {
       });
     }
 
-    // Gestión de fin de bucle
     if (state.playheadBeat >= totalBeats) {
       if (state.loopEnabled) {
         state.playheadBeat = 0;
@@ -828,9 +1086,10 @@ function mainLoop(now) {
 }
 
 // =========================================================
-// INICIALIZACIÓN DEL ESTUDIO
+// INICIALIZACIÓN
 // =========================================================
 buildPianoKeys();
+addTrack("audio");
 addTrack("audio");
 addTrack("midi");
 drawRuler();
