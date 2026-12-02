@@ -34,7 +34,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.65rem 1.25rem;
+  padding: 0.6rem 1.25rem;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   gap: 1rem;
@@ -47,8 +47,8 @@ body {
 }
 
 .brand h1 {
-  font-size: 0.85rem;
-  letter-spacing: 1.5px;
+  font-size: 0.82rem;
+  letter-spacing: 1.4px;
   color: var(--text-muted);
 }
 
@@ -59,7 +59,7 @@ body {
   padding: 0.4rem 0.8rem;
   border-radius: 5px;
   font-weight: 700;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
@@ -72,11 +72,16 @@ body {
   background: var(--bg-card);
   color: var(--text-main);
   border: 1px solid var(--border);
-  padding: 0.45rem 0.9rem;
+  padding: 0.42rem 0.85rem;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.btn-small {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.74rem;
 }
 
 .btn-transport.active {
@@ -98,24 +103,24 @@ body {
 .project-settings {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.9rem;
 }
 
 .time-display {
   background: #070709;
   border: 1px solid var(--border);
-  padding: 0.4rem 0.75rem;
+  padding: 0.35rem 0.7rem;
   border-radius: 5px;
   font-family: monospace;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   color: var(--accent-green);
 }
 
 .inline-ctrl {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.78rem;
+  gap: 0.35rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }
 
@@ -123,9 +128,9 @@ body {
   background: var(--bg-card);
   color: var(--text-main);
   border: 1px solid var(--border);
-  padding: 0.3rem 0.45rem;
+  padding: 0.25rem 0.4rem;
   border-radius: 4px;
-  width: 60px;
+  width: 58px;
 }
 
 .inline-ctrl select {
@@ -144,7 +149,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.5rem 1.25rem;
+  padding: 0.45rem 1.25rem;
   background: #09090c;
   border-bottom: 1px solid var(--border);
 }
@@ -155,7 +160,7 @@ body {
 }
 
 .hint {
-  font-size: 0.75rem;
+  font-size: 0.73rem;
   color: var(--text-muted);
 }
 
@@ -176,8 +181,8 @@ body {
 }
 
 .headers-spacer {
-  padding: 0.4rem 0.9rem;
-  font-size: 0.72rem;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: var(--text-muted);
   border-right: 1px solid var(--border);
@@ -204,7 +209,7 @@ body {
   display: grid;
   grid-template-columns: 270px 1fr;
   border-bottom: 1px solid var(--border);
-  min-height: 92px;
+  min-height: 90px;
   background: var(--bg-track);
 }
 
@@ -213,12 +218,12 @@ body {
 }
 
 .track-header {
-  padding: 0.6rem 0.8rem;
+  padding: 0.55rem 0.75rem;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .track-top {
@@ -229,7 +234,7 @@ body {
 }
 
 .track-title {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -237,8 +242,8 @@ body {
 }
 
 .badge-type {
-  font-size: 0.65rem;
-  padding: 0.15rem 0.4rem;
+  font-size: 0.63rem;
+  padding: 0.12rem 0.38rem;
   border-radius: 3px;
   font-weight: 800;
 }
@@ -248,16 +253,17 @@ body {
 
 .track-buttons {
   display: flex;
-  gap: 0.3rem;
+  gap: 0.28rem;
+  flex-wrap: wrap;
 }
 
 .t-btn {
   background: var(--bg-card);
   color: var(--text-muted);
   border: 1px solid var(--border);
-  padding: 0.2rem 0.45rem;
+  padding: 0.18rem 0.42rem;
   border-radius: 4px;
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -269,8 +275,8 @@ body {
 .track-sliders {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.5rem;
-  font-size: 0.68rem;
+  gap: 0.45rem;
+  font-size: 0.66rem;
   color: var(--text-muted);
 }
 
@@ -292,11 +298,11 @@ body {
   display: block;
 }
 
-/* DOCK INFERIOR: PIANO ROLL Y MASTER FX */
+/* DOCK INFERIOR: 3 COLUMNAS */
 .bottom-dock {
-  height: 295px;
+  height: 310px;
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: 1.25fr 330px 275px;
   background: var(--bg-panel);
 }
 
@@ -311,13 +317,13 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.45rem 1rem;
+  padding: 0.42rem 0.85rem;
   background: #09090c;
   border-bottom: 1px solid var(--border);
 }
 
-.panel-header h2, .fx-rack h2 {
-  font-size: 0.78rem;
+.panel-header h2, .ai-mashup-panel h2, .fx-rack h2 {
+  font-size: 0.75rem;
   letter-spacing: 1px;
   color: var(--text-muted);
 }
@@ -325,12 +331,12 @@ body {
 .midi-tools {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.6rem;
 }
 
 .piano-roll-body {
   display: grid;
-  grid-template-columns: 58px 1fr;
+  grid-template-columns: 54px 1fr;
   flex: 1;
   overflow: hidden;
 }
@@ -347,8 +353,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding-right: 6px;
-  font-size: 0.65rem;
+  padding-right: 5px;
+  font-size: 0.62rem;
   border-bottom: 1px solid #1f1f26;
   color: var(--text-muted);
   user-select: none;
@@ -372,36 +378,94 @@ body {
   cursor: crosshair;
 }
 
-/* RACK FX */
-.fx-rack {
-  padding: 0.75rem 1rem;
+/* PANEL MASHUPS E IA */
+.ai-mashup-panel {
+  padding: 0.65rem 0.85rem;
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.6rem;
+  overflow-y: auto;
+}
+
+.ai-sub {
+  font-size: 0.7rem;
+  color: var(--accent-blue);
+}
+
+.stem-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+}
+
+.stem-btn {
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 0.32rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stem-btn.active {
+  background: rgba(0, 210, 255, 0.16);
+  border-color: var(--accent-blue);
+  color: var(--text-main);
+}
+
+.automix-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.automix-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.ai-status {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+/* RACK FX */
+.fx-rack {
+  padding: 0.65rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
   overflow-y: auto;
 }
 
 .fx-module {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  padding: 0.65rem 0.8rem;
+  padding: 0.55rem 0.7rem;
   border-radius: 6px;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.42rem;
 }
 
 .fx-module h3 {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--accent-green);
-  letter-spacing: 0.8px;
+  letter-spacing: 0.7px;
 }
 
 .fx-module label {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.72rem;
+  gap: 0.2rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
 }
 
