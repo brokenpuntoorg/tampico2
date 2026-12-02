@@ -3,109 +3,124 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Consola DJ Web Audio</title>
+  <title>Studio DAW // Producción Multipista & MIDI</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <h1>CONSOLA DJ // WEB AUDIO</h1>
-    <button id="btn-audio-init" class="btn-accent">Activar Motor de Audio</button>
+  <!-- BARRA SUPERIOR DE TRANSPORTE -->
+  <header class="transport-bar">
+    <div class="brand">
+      <h1>STUDIO DAW // MULTITRACK & MIDI</h1>
+      <button id="btn-audio-init" class="btn-accent">Activar Audio</button>
+    </div>
+
+    <div class="transport-controls">
+      <button id="btn-stop" class="btn-transport" title="Detener y volver al inicio">⏹ Stop</button>
+      <button id="btn-play" class="btn-transport" title="Reproducir / Pausar">▶ Play</button>
+      <button id="btn-record" class="btn-rec" title="Grabar en pista armada">● Grabar</button>
+      <button id="btn-loop" class="btn-transport active" title="Activar/Desactivar Bucle">🔁 Loop</button>
+    </div>
+
+    <div class="project-settings">
+      <div class="time-display" id="master-clock">01:01 | 00:00.0</div>
+      <label class="inline-ctrl">
+        BPM
+        <input type="number" id="bpm-input" value="120" min="60" max="200" />
+      </label>
+      <label class="inline-ctrl">
+        Compases Loop
+        <input type="number" id="loop-bars" value="4" min="1" max="16" />
+      </label>
+    </div>
   </header>
 
-  <main class="console">
-    <!-- DECK A -->
-    <section class="deck" id="deck-a">
-      <div class="deck-header">
-        <span class="deck-badge">DECK A</span>
-        <label class="file-btn">
-          Cargar Pista
-          <input type="file" id="file-a" accept="audio/*" hidden />
-        </label>
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="workspace">
+    <!-- BARRA DE HERRAMIENTAS DE PISTA -->
+    <div class="track-toolbar">
+      <div class="toolbar-left">
+        <button id="btn-add-audio" class="btn-secondary">+ Pista de Audio</button>
+        <button id="btn-add-midi" class="btn-secondary">+ Pista MIDI (Sinte)</button>
+        <input type="file" id="global-file-input" accept="audio/*" hidden />
+      </div>
+      <div class="toolbar-right">
+        <span class="hint">Clic en la regla para mover el cabezal • Clic en pista MIDI para editar notas</span>
+      </div>
+    </div>
+
+    <!-- ÁREA MULTITRACK (CABECERAS + LÍNEA DE TIEMPO) -->
+    <section class="multitrack-container">
+      <div class="timeline-header">
+        <div class="headers-spacer">PISTAS / MEZCLA</div>
+        <div class="ruler-wrapper" id="ruler-wrapper">
+          <canvas id="timeline-ruler" height="28"></canvas>
+        </div>
       </div>
 
-      <div class="track-info" id="title-a">Sin pista cargada</div>
-      <canvas id="wave-a" class="waveform" width="400" height="70"></canvas>
-
-      <div class="time-row">
-        <span id="time-a">00:00 / 00:00</span>
-        <span id="pitch-val-a">1.00x</span>
-      </div>
-
-      <div class="transport">
-        <button id="play-a" class="btn-control">Play / Pausa</button>
-        <button id="cue-a" class="btn-control">Cue (Inicio)</button>
-      </div>
-
-      <div class="slider-group">
-        <label>Velocidad / Pitch</label>
-        <input type="range" id="rate-a" min="0.8" max="1.2" step="0.01" value="1" />
+      <div class="tracks-scroll" id="tracks-container">
+        <!-- Las pistas se generan dinámicamente aquí -->
       </div>
     </section>
 
-    <!-- MIXER CENTRAL -->
-    <section class="mixer">
-      <div class="mixer-channels">
-        <!-- Canal A -->
-        <div class="channel">
-          <h3>CH A</h3>
-          <label>Agudos <input type="range" id="high-a" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Medios <input type="range" id="mid-a" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Graves <input type="range" id="low-a" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Volumen <input type="range" id="vol-a" min="0" max="1" step="0.01" value="0.85" /></label>
+    <!-- PANEL INFERIOR: EDITOR MIDI (PIANO ROLL) + RACK FX MASTER -->
+    <section class="bottom-dock">
+      <!-- EDITOR MIDI -->
+      <div class="piano-roll-panel">
+        <div class="panel-header">
+          <h2 id="midi-editor-title">EDITOR MIDI (PIANO ROLL) — Selecciona o crea una pista MIDI</h2>
+          <div class="midi-tools">
+            <label class="inline-ctrl">
+              Onda Sinte:
+              <select id="midi-wave-type">
+                <option value="sawtooth">Sawtooth (Lead)</option>
+                <option value="triangle" selected>Triangle (Suave)</option>
+                <option value="square">Square (Retro)</option>
+                <option value="sine">Sine (Sub/Bajo)</option>
+              </select>
+            </label>
+            <button id="btn-clear-midi" class="btn-small">Limpiar Notas</button>
+          </div>
+        </div>
+        <div class="piano-roll-body">
+          <div class="piano-keys" id="piano-keys"></div>
+          <div class="piano-grid-wrapper">
+            <canvas id="piano-grid" width="800" height="240"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- RACK DE EFECTOS MASTER (COMPRESOR + REVERB) -->
+      <aside class="fx-rack">
+        <h2>MASTER FX RACK</h2>
+
+        <div class="fx-module">
+          <h3>COMPRESOR DINÁMICO</h3>
+          <label>
+            Threshold: <span id="comp-thresh-val">-18 dB</span>
+            <input type="range" id="comp-thresh" min="-50" max="0" step="1" value="-18" />
+          </label>
+          <label>
+            Ratio: <span id="comp-ratio-val">4:1</span>
+            <input type="range" id="comp-ratio" min="1" max="20" step="0.5" value="4" />
+          </label>
         </div>
 
-        <!-- Canal B -->
-        <div class="channel">
-          <h3>CH B</h3>
-          <label>Agudos <input type="range" id="high-b" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Medios <input type="range" id="mid-b" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Graves <input type="range" id="low-b" min="-24" max="12" step="0.5" value="0" /></label>
-          <label>Volumen <input type="range" id="vol-b" min="0" max="1" step="0.01" value="0.85" /></label>
+        <div class="fx-module">
+          <h3>REVERB ESPACIAL</h3>
+          <label>
+            Mezcla (Dry / Wet): <span id="rev-mix-val">20%</span>
+            <input type="range" id="rev-mix" min="0" max="1" step="0.01" value="0.2" />
+          </label>
         </div>
-      </div>
 
-      <div class="master-section">
-        <label>Master Out</label>
-        <input type="range" id="master-vol" min="0" max="1" step="0.01" value="0.9" />
-      </div>
-
-      <div class="crossfader-section">
-        <div class="cf-labels">
-          <span>A</span>
-          <span>CROSSFADER</span>
-          <span>B</span>
+        <div class="fx-module">
+          <h3>SALIDA MASTER</h3>
+          <label>
+            Volumen General: <span id="master-vol-val">90%</span>
+            <input type="range" id="master-vol" min="0" max="1" step="0.01" value="0.9" />
+          </label>
         </div>
-        <input type="range" id="crossfader" min="0" max="1" step="0.01" value="0.5" />
-      </div>
-    </section>
-
-    <!-- DECK B -->
-    <section class="deck" id="deck-b">
-      <div class="deck-header">
-        <span class="deck-badge">DECK B</span>
-        <label class="file-btn">
-          Cargar Pista
-          <input type="file" id="file-b" accept="audio/*" hidden />
-        </label>
-      </div>
-
-      <div class="track-info" id="title-b">Sin pista cargada</div>
-      <canvas id="wave-b" class="waveform" width="400" height="70"></canvas>
-
-      <div class="time-row">
-        <span id="time-b">00:00 / 00:00</span>
-        <span id="pitch-val-b">1.00x</span>
-      </div>
-
-      <div class="transport">
-        <button id="play-b" class="btn-control">Play / Pausa</button>
-        <button id="cue-b" class="btn-control">Cue (Inicio)</button>
-      </div>
-
-      <div class="slider-group">
-        <label>Velocidad / Pitch</label>
-        <input type="range" id="rate-b" min="0.8" max="1.2" step="0.01" value="1" />
-      </div>
+      </aside>
     </section>
   </main>
 
