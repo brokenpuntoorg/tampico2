@@ -7,6 +7,8 @@ const bridgeState = {
   stemModel: "spectral-dsp" // "spectral-dsp" | "demucs-onnx" | "spleeter-coreml"
 };
 
+let isWarmTone = false;
+
 function updateBridgeBadge() {
   const badge = document.getElementById("bridge-arch-label");
   if (!badge) return;
@@ -60,6 +62,15 @@ document.getElementById("btn-toggle-mobile").addEventListener("click", (e) => {
   drawPianoRoll();
 });
 
+document.getElementById("btn-toggle-temp").addEventListener("click", (e) => {
+  isWarmTone = document.body.classList.toggle("warm-tone");
+  e.target.classList.toggle("active", isWarmTone);
+  e.target.textContent = isWarmTone ? "🌡️ Fondo: Cálido" : "🌡️ Fondo: Frío";
+  drawRuler();
+  drawAllTrackLanes();
+  drawPianoRoll();
+});
+
 // =========================================================
 // MOTOR DE AUDIO DE BAJA LATENCIA Y MASTER DSP (EQ + COMP + REVERB + GAIN)
 // =========================================================
@@ -99,7 +110,6 @@ async function initAudioEngine(hint = currentLatencyHint) {
 
     masterBus = audioCtx.createGain();
 
-    // EQ Master de 3 bandas (Biquad / IIR)
     masterLowEq = audioCtx.createBiquadFilter();
     masterLowEq.type = "lowshelf";
     masterLowEq.frequency.value = 180;
@@ -116,7 +126,6 @@ async function initAudioEngine(hint = currentLatencyHint) {
     masterHighEq.frequency.value = 3500;
     masterHighEq.gain.value = parseFloat(document.getElementById("master-high").value);
 
-    // Compresor Dinámico
     compressorNode = audioCtx.createDynamicsCompressor();
     compressorNode.threshold.value = parseFloat(document.getElementById("comp-thresh").value);
     compressorNode.knee.value = 12;
@@ -124,7 +133,6 @@ async function initAudioEngine(hint = currentLatencyHint) {
     compressorNode.attack.value = 0.005;
     compressorNode.release.value = 0.2;
 
-    // Reverb Algorítmica
     convolverNode = audioCtx.createConvolver();
     convolverNode.buffer = createImpulseResponse(2.2, 2.5);
 
@@ -134,7 +142,6 @@ async function initAudioEngine(hint = currentLatencyHint) {
     wetGain.gain.value = revMix;
     dryGain.gain.value = 1 - revMix * 0.5;
 
-    // Ganancia Master
     masterOutGain = audioCtx.createGain();
     masterOutGain.gain.value = parseFloat(document.getElementById("master-vol").value);
 
@@ -211,7 +218,6 @@ document.getElementById("btn-toggle-latency").addEventListener("click", async (e
   e.target.textContent = nextHint === "interactive" ? "⚡ Baja Latencia" : "⚖️ Balanceado";
 });
 
-// Controles EQ Master & Rack FX
 document.getElementById("master-low").addEventListener("input", (e) => {
   const val = parseFloat(e.target.value);
   document.getElementById("master-low-val").textContent = `${val.toFixed(1)} dB`;
@@ -277,7 +283,7 @@ const state = {
   lastFrameTime: 0,
   lastTriggeredStep: -1,
   tracks: [],
-  localFiles: [], // { id, name, buffer }
+  localFiles: [],
   selectedTrackId: null,
   armedTrackId: null,
   mediaRecorder: null,
@@ -336,7 +342,7 @@ function synthesizeRoyaltyFreeBuffer(packId) {
   const sr = audioCtx.sampleRate;
   const bpm = state.bpm;
   const beatDur = 60 / bpm;
-  const loopDur = beatDur * 4; // 1 compás 4/4
+  const loopDur = beatDur * 4;
   const isSample = packId.endsWith("-hit") || packId === "rf-pad-chord";
   const totalDur = isSample ? Math.max(0.8, beatDur * 2) : loopDur;
   const length = Math.floor(sr * totalDur);
@@ -344,11 +350,9 @@ function synthesizeRoyaltyFreeBuffer(packId) {
   const out = buf.getChannelData(0);
 
   if (packId === "rf-drum-loop") {
-    // Bombo en 1 y 3, caja en 2 y 4, hi-hat en semicorcheas
     for (let step = 0; step < 16; step++) {
       const startSample = Math.floor((step * beatDur / 4) * sr);
       if (step % 4 === 0) {
-        // Kick
         for (let i = 0; i < Math.floor(0.22 * sr) && startSample + i < length; i++) {
           const t = i / sr;
           const freq = 135 * Math.exp(-t * 22) + 45;
@@ -356,21 +360,19 @@ function synthesizeRoyaltyFreeBuffer(packId) {
         }
       }
       if (step % 8 === 4) {
-        // Snare noise + body
         for (let i = 0; i < Math.floor(0.18 * sr) && startSample + i < length; i++) {
           const t = i / sr;
           const noise = Math.random() * 2 - 1;
           out[startSample + i] += (noise * 0.55 + Math.sin(2 * Math.PI * 190 * t) * 0.3) * Math.exp(-t * 18);
         }
       }
-      // Hi-hat
       for (let i = 0; i < Math.floor(0.05 * sr) && startSample + i < length; i++) {
         const t = i / sr;
         out[startSample + i] += (Math.random() * 2 - 1) * Math.exp(-t * 65) * 0.22;
       }
     }
   } else if (packId === "rf-bass-loop") {
-    const notes = [110, 110, 130.81, 146.83]; // A2, A2, C3, D3
+    const notes = [110, 110, 130.81, 146.83];
     for (let b = 0; b < 4; b++) {
       const startSample = Math.floor(b * beatDur * sr);
       const len = Math.floor(beatDur * 0.85 * sr);
@@ -407,7 +409,7 @@ function synthesizeRoyaltyFreeBuffer(packId) {
       out[i] = ((Math.random() * 2 - 1) * 0.65 + Math.sin(2 * Math.PI * 200 * t) * 0.35) * Math.exp(-t * 16);
     }
   } else if (packId === "rf-pad-chord") {
-    const chord = [220, 261.63, 329.63, 392.0]; // Am7
+    const chord = [220, 261.63, 329.63, 392.0];
     for (let i = 0; i < length; i++) {
       const t = i / sr;
       const env = Math.min(1, t / 0.12) * Math.exp(-t * 1.1);
@@ -955,7 +957,6 @@ document.getElementById("btn-browse-files").addEventListener("click", () => {
   globalFileInput.click();
 });
 
-// Soporte Drag & Drop de archivos locales sobre el área multipista
 tracksContainer.addEventListener("dragover", (e) => {
   e.preventDefault();
   tracksContainer.classList.add("drag-over");
@@ -1391,14 +1392,20 @@ function drawPianoRoll() {
   const rowH = height / MIDI_NOTES.length;
 
   MIDI_NOTES.forEach((note, idx) => {
-    pianoCtx.fillStyle = note.black ? "#09090d" : "#0e0e14";
+    pianoCtx.fillStyle = note.black
+      ? (isWarmTone ? "#0e0a07" : "#09090d")
+      : (isWarmTone ? "#17110c" : "#0e0e14");
     pianoCtx.fillRect(0, idx * rowH, width, rowH);
-    pianoCtx.strokeStyle = "#1a1a22";
+    pianoCtx.strokeStyle = isWarmTone ? "#2b2017" : "#1a1a22";
     pianoCtx.strokeRect(0, idx * rowH, width, rowH);
   });
 
   for (let s = 0; s < totalSteps; s++) {
-    pianoCtx.strokeStyle = s % 16 === 0 ? "#383846" : s % 4 === 0 ? "#24242e" : "#14141a";
+    pianoCtx.strokeStyle = s % 16 === 0
+      ? (isWarmTone ? "#574332" : "#383846")
+      : s % 4 === 0
+      ? (isWarmTone ? "#382b20" : "#24242e")
+      : (isWarmTone ? "#211913" : "#14141a");
     pianoCtx.beginPath();
     pianoCtx.moveTo(s * stepW, 0);
     pianoCtx.lineTo(s * stepW, height);
@@ -1408,13 +1415,13 @@ function drawPianoRoll() {
   const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
   if (track) {
     track.midiNotes.forEach((n) => {
-      pianoCtx.fillStyle = "#a855f7";
+      pianoCtx.fillStyle = isWarmTone ? "#f97316" : "#a855f7";
       pianoCtx.fillRect(n.step * stepW + 1, n.noteIdx * rowH + 1, n.lengthSteps * stepW - 2, rowH - 2);
     });
   }
 
   const playX = (state.playheadBeat / getTotalLoopBeats()) * width;
-  pianoCtx.strokeStyle = "#10b981";
+  pianoCtx.strokeStyle = isWarmTone ? "#34d399" : "#10b981";
   pianoCtx.lineWidth = 2;
   pianoCtx.beginPath();
   pianoCtx.moveTo(playX, 0);
@@ -1438,17 +1445,19 @@ function drawRuler() {
   const beatW = width / totalBeats;
 
   if (state.loopEnabled) {
-    rulerCtx.fillStyle = "rgba(16, 185, 129, 0.12)";
+    rulerCtx.fillStyle = isWarmTone ? "rgba(52, 211, 153, 0.12)" : "rgba(16, 185, 129, 0.12)";
     rulerCtx.fillRect(0, 0, width, height);
   }
 
-  rulerCtx.fillStyle = "#8a8a9b";
+  rulerCtx.fillStyle = isWarmTone ? "#b09e8a" : "#8a8a9b";
   rulerCtx.font = "11px monospace";
 
   for (let b = 0; b < totalBeats; b++) {
     const x = b * beatW;
     const isBar = b % 4 === 0;
-    rulerCtx.strokeStyle = isBar ? "#4b4b5c" : "#24242e";
+    rulerCtx.strokeStyle = isBar
+      ? (isWarmTone ? "#6b5440" : "#4b4b5c")
+      : (isWarmTone ? "#382c21" : "#24242e");
     rulerCtx.beginPath();
     rulerCtx.moveTo(x, isBar ? 4 : 14);
     rulerCtx.lineTo(x, height);
@@ -1460,7 +1469,7 @@ function drawRuler() {
   }
 
   const playX = (state.playheadBeat / totalBeats) * width;
-  rulerCtx.fillStyle = "#10b981";
+  rulerCtx.fillStyle = isWarmTone ? "#34d399" : "#10b981";
   rulerCtx.fillRect(playX - 1, 0, 2, height);
 }
 
@@ -1479,7 +1488,9 @@ function drawAllTrackLanes() {
 
     const beatW = width / totalBeats;
     for (let b = 0; b < totalBeats; b++) {
-      ctx.strokeStyle = b % 4 === 0 ? "#24242e" : "#121217";
+      ctx.strokeStyle = b % 4 === 0
+        ? (isWarmTone ? "#382c21" : "#24242e")
+        : (isWarmTone ? "#1f1812" : "#121217");
       ctx.beginPath();
       ctx.moveTo(b * beatW, 0);
       ctx.lineTo(b * beatW, height);
@@ -1489,10 +1500,12 @@ function drawAllTrackLanes() {
     if (track.type === "audio" && track.audioBuffer) {
       const clipRatio = Math.min(1, track.audioBuffer.duration / totalDurationSec);
       const clipWidth = width * clipRatio;
+      const waveColor = isWarmTone ? "#fbbf24" : "#00d2ff";
+      const clipFill = isWarmTone ? "rgba(251, 191, 36, 0.14)" : "rgba(0, 210, 255, 0.14)";
 
-      ctx.fillStyle = "rgba(0, 210, 255, 0.14)";
+      ctx.fillStyle = clipFill;
       ctx.fillRect(0, 6, clipWidth, height - 12);
-      ctx.strokeStyle = "#00d2ff";
+      ctx.strokeStyle = waveColor;
       ctx.strokeRect(0, 6, clipWidth, height - 12);
 
       const data = track.audioBuffer.getChannelData(0);
@@ -1500,7 +1513,7 @@ function drawAllTrackLanes() {
       const step = Math.max(1, Math.floor(samplesToDraw / clipWidth));
       const amp = (height - 16) / 2;
 
-      ctx.fillStyle = "#00d2ff";
+      ctx.fillStyle = waveColor;
       for (let i = 0; i < clipWidth; i++) {
         let min = 1.0;
         let max = -1.0;
@@ -1517,20 +1530,23 @@ function drawAllTrackLanes() {
       const totalSteps = totalBeats * 4;
       const stepW = width / totalSteps;
       const noteH = (height - 16) / MIDI_NOTES.length;
+      const midiStroke = isWarmTone ? "#f97316" : "#a855f7";
+      const midiFill = isWarmTone ? "rgba(249, 115, 22, 0.14)" : "rgba(168, 85, 247, 0.14)";
+      const midiNoteColor = isWarmTone ? "#fb923c" : "#c084fc";
 
-      ctx.fillStyle = "rgba(168, 85, 247, 0.14)";
+      ctx.fillStyle = midiFill;
       ctx.fillRect(0, 6, width, height - 12);
-      ctx.strokeStyle = "#a855f7";
+      ctx.strokeStyle = midiStroke;
       ctx.strokeRect(0, 6, width, height - 12);
 
-      ctx.fillStyle = "#c084fc";
+      ctx.fillStyle = midiNoteColor;
       track.midiNotes.forEach((n) => {
         ctx.fillRect(n.step * stepW, 8 + n.noteIdx * noteH, n.lengthSteps * stepW, Math.max(3, noteH));
       });
     }
 
     const playX = (state.playheadBeat / totalBeats) * width;
-    ctx.strokeStyle = "#10b981";
+    ctx.strokeStyle = isWarmTone ? "#34d399" : "#10b981";
     ctx.beginPath();
     ctx.moveTo(playX, 0);
     ctx.lineTo(playX, height);
