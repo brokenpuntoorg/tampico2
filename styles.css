@@ -80,8 +80,8 @@ body {
 }
 
 .btn-small {
-  padding: 0.35rem 0.65rem;
-  font-size: 0.74rem;
+  padding: 0.32rem 0.6rem;
+  font-size: 0.72rem;
 }
 
 .btn-transport.active {
@@ -159,9 +159,16 @@ body {
   gap: 0.6rem;
 }
 
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
 .hint {
   font-size: 0.73rem;
-  color: var(--text-muted);
+  color: var(--accent-green);
+  font-family: monospace;
 }
 
 /* MULTITRACK */
