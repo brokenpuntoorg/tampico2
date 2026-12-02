@@ -1,218 +1,613 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio DAW // C++ DSP Core & Source Separation</title>
-  <link rel="stylesheet" href="styles.css" />
-</head>
-<body>
-  <!-- BARRA SUPERIOR DE TRANSPORTE -->
-  <header class="transport-bar">
-    <div class="brand">
-      <h1>STUDIO DAW // C++ DSP & STEMS</h1>
-      <button id="btn-audio-init" class="btn-accent">Activar Audio</button>
-    </div>
+:root {
+  --bg-oled: #000000;
+  --bg-panel: #0d0d10;
+  --bg-card: #15151a;
+  --bg-track: #111115;
+  --border: #26262e;
+  --text-main: #f2f2f7;
+  --text-muted: #8a8a9b;
+  --accent-green: #10b981;
+  --accent-blue: #00d2ff;
+  --accent-purple: #a855f7;
+  --accent-red: #ef4444;
+  --accent-amber: #f59e0b;
+}
 
-    <div class="transport-controls">
-      <button id="btn-stop" class="btn-transport" title="Detener y volver al inicio">⏹ Stop</button>
-      <button id="btn-play" class="btn-transport" title="Reproducir / Pausar">▶ Play</button>
-      <button id="btn-record" class="btn-rec" title="Grabar en pista armada">● Grabar</button>
-      <button id="btn-loop" class="btn-transport active" title="Activar/Desactivar Bucle">🔁 Loop</button>
-    </div>
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+}
 
-    <div class="project-settings">
-      <div class="time-display" id="master-clock">01:01 | 00:00.0</div>
-      <label class="inline-ctrl">
-        BPM
-        <input type="number" id="bpm-input" value="120" min="60" max="200" />
-      </label>
-      <label class="inline-ctrl">
-        Loop
-        <input type="number" id="loop-bars" value="4" min="1" max="16" />
-      </label>
-    </div>
-  </header>
+body {
+  background-color: var(--bg-oled);
+  color: var(--text-main);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 
-  <!-- CONTENIDO PRINCIPAL -->
-  <main class="workspace" id="workspace-root">
-    <!-- BARRA DE HERRAMIENTAS DE PISTA Y ARQUITECTURA -->
-    <div class="track-toolbar">
-      <div class="toolbar-left">
-        <button id="btn-add-audio" class="btn-secondary">+ Pista de Audio</button>
-        <button id="btn-add-midi" class="btn-secondary">+ Pista MIDI (Sinte)</button>
-        <input type="file" id="global-file-input" accept="audio/*" hidden />
-      </div>
-      <div class="toolbar-right">
-        <label class="inline-ctrl">
-          DSP C++:
-          <select id="dsp-lib-select">
-            <option value="juce" selected>JUCE DSP (IIR/Gain/Comp)</option>
-            <option value="biquad-cpp">Custom Biquad C++ + FFT</option>
-            <option value="webaudio">Web Audio BiquadNode</option>
-          </select>
-        </label>
-        <label class="inline-ctrl">
-          UI Target:
-          <select id="ui-target-select">
-            <option value="web" selected>Web (Web Audio API)</option>
-            <option value="flutter">Flutter (FFI -> Oboe / CoreAudio)</option>
-            <option value="rn">React Native (JSI -> Oboe / CoreAudio)</option>
-          </select>
-        </label>
-        <button id="btn-toggle-mobile" class="btn-small">📱 Vista Móvil</button>
-        <button id="btn-toggle-latency" class="btn-small">⚡ Baja Latencia</button>
-        <span class="hint" id="latency-readout">Latencia: -- ms</span>
-      </div>
-    </div>
+/* MODO SIMULACIÓN MÓVIL (FLUTTER / REACT NATIVE VIEWPORT) */
+body.mobile-preview {
+  align-items: center;
+  background-color: #050507;
+}
 
-    <!-- MONITOR DE PUENTE NATIVO Y DSP -->
-    <div class="bridge-strip">
-      <span class="bridge-badge" id="bridge-arch-label">DSP: JUCE IIR/Gain • ENGINE: Web Audio API</span>
-      <code class="bridge-log" id="bridge-log">Bridge listo: esperando eventos de control...</code>
-    </div>
+body.mobile-preview .transport-bar,
+body.mobile-preview .workspace {
+  width: 430px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
 
-    <!-- ÁREA MULTITRACK -->
-    <section class="multitrack-container">
-      <div class="timeline-header">
-        <div class="headers-spacer">PISTAS / MEZCLA</div>
-        <div class="ruler-wrapper" id="ruler-wrapper">
-          <canvas id="timeline-ruler" height="28"></canvas>
-        </div>
-      </div>
+body.mobile-preview .transport-bar {
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+}
 
-      <div class="tracks-scroll" id="tracks-container"></div>
-    </section>
+body.mobile-preview .track-toolbar {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+}
 
-    <!-- PANEL INFERIOR: EDITOR MIDI + SEPARACIÓN DE FUENTES & MASHUPS + MASTER FX -->
-    <section class="bottom-dock">
-      <!-- EDITOR MIDI -->
-      <div class="piano-roll-panel">
-        <div class="panel-header">
-          <h2 id="midi-editor-title">EDITOR MIDI (PIANO ROLL)</h2>
-          <div class="midi-tools">
-            <label class="inline-ctrl">
-              Onda Sinte:
-              <select id="midi-wave-type">
-                <option value="sawtooth">Sawtooth (Lead)</option>
-                <option value="triangle" selected>Triangle (Suave)</option>
-                <option value="square">Square (Retro)</option>
-                <option value="sine">Sine (Sub/Bajo)</option>
-              </select>
-            </label>
-            <button id="btn-clear-midi" class="btn-small">Limpiar Notas</button>
-          </div>
-        </div>
-        <div class="piano-roll-body">
-          <div class="piano-keys" id="piano-keys"></div>
-          <div class="piano-grid-wrapper">
-            <canvas id="piano-grid" width="800" height="240"></canvas>
-          </div>
-        </div>
-      </div>
+body.mobile-preview .bottom-dock {
+  grid-template-columns: 1fr;
+  height: 360px;
+  overflow-y: auto;
+}
 
-      <!-- SEPARACIÓN DE FUENTES Y MASHUPS -->
-      <section class="ai-mashup-panel">
-        <h2>SEPARACIÓN DE FUENTES & MASHUPS</h2>
+body.mobile-preview .timeline-header,
+body.mobile-preview .track-row {
+  grid-template-columns: 185px 1fr;
+}
 
-        <div class="fx-module">
-          <h3>AISLAMIENTO DE STEMS (PISTA ACTIVA)</h3>
-          <div class="automix-row">
-            <p class="ai-sub" id="stem-target-label">Pista: Ninguna</p>
-            <label class="inline-ctrl">
-              Modelo:
-              <select id="stem-model-select">
-                <option value="spectral-dsp" selected>Espectral DSP (Tiempo real)</option>
-                <option value="demucs-onnx">Demucs (ONNX / C++)</option>
-                <option value="spleeter-coreml">Spleeter (CoreML / TFLite)</option>
-              </select>
-            </label>
-          </div>
-          <div class="stem-grid">
-            <button class="stem-btn active" data-stem="full">Full Mix</button>
-            <button class="stem-btn" data-stem="vocal">Voz</button>
-            <button class="stem-btn" data-stem="drums">Batería / Ritmo</button>
-            <button class="stem-btn" data-stem="bass">Bajo</button>
-            <button class="stem-btn" data-stem="instrumental">Instrumental</button>
-            <button id="btn-render-stem" class="btn-small">Separar Stem</button>
-          </div>
-          <label>
-            Intensidad / EQ Bandas: <span id="stem-intensity-val">100%</span>
-            <input type="range" id="stem-intensity" min="0" max="1" step="0.01" value="1" />
-          </label>
-        </div>
+/* TRANSPORTE SUPERIOR */
+.transport-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 1.25rem;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  gap: 1rem;
+}
 
-        <div class="fx-module">
-          <h3>TRANSICIONES AUTOMÁTICAS (AUTO-MIX)</h3>
-          <div class="automix-row">
-            <label class="inline-ctrl">
-              De:
-              <select id="automix-from"></select>
-            </label>
-            <label class="inline-ctrl">
-              A:
-              <select id="automix-to"></select>
-            </label>
-          </div>
-          <label>
-            Duración Transición: <span id="automix-dur-val">4.0 s</span>
-            <input type="range" id="automix-duration" min="1.5" max="10" step="0.5" value="4" />
-          </label>
-          <div class="automix-actions">
-            <button id="btn-analyze-tracks" class="btn-small">Analizar Pistas</button>
-            <button id="btn-trigger-automix" class="btn-accent btn-small">⚡ Transición Auto</button>
-          </div>
-          <div class="ai-status" id="ai-status-text">Listo para analizar energía y ritmo.</div>
-        </div>
-      </section>
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
 
-      <!-- RACK DE EFECTOS MASTER (EQ 3 BANDAS + COMPRESOR + REVERB) -->
-      <aside class="fx-rack">
-        <h2>MASTER DSP & FX RACK</h2>
+.brand h1 {
+  font-size: 0.82rem;
+  letter-spacing: 1.4px;
+  color: var(--text-muted);
+}
 
-        <div class="fx-module">
-          <h3>EQ & GANANCIA (BIQUAD / IIR)</h3>
-          <label>
-            Graves (Low Shelf): <span id="master-low-val">0.0 dB</span>
-            <input type="range" id="master-low" min="-24" max="12" step="0.5" value="0" />
-          </label>
-          <label>
-            Medios (Peaking 1.2k): <span id="master-mid-val">0.0 dB</span>
-            <input type="range" id="master-mid" min="-24" max="12" step="0.5" value="0" />
-          </label>
-          <label>
-            Agudos (High Shelf): <span id="master-high-val">0.0 dB</span>
-            <input type="range" id="master-high" min="-24" max="12" step="0.5" value="0" />
-          </label>
-        </div>
+.btn-accent {
+  background: var(--accent-green);
+  color: #000;
+  border: none;
+  padding: 0.4rem 0.8rem;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
 
-        <div class="fx-module">
-          <h3>COMPRESOR & REVERB</h3>
-          <label>
-            Threshold: <span id="comp-thresh-val">-18 dB</span>
-            <input type="range" id="comp-thresh" min="-50" max="0" step="1" value="-18" />
-          </label>
-          <label>
-            Ratio: <span id="comp-ratio-val">4:1</span>
-            <input type="range" id="comp-ratio" min="1" max="20" step="0.5" value="4" />
-          </label>
-          <label>
-            Reverb (Dry / Wet): <span id="rev-mix-val">20%</span>
-            <input type="range" id="rev-mix" min="0" max="1" step="0.01" value="0.2" />
-          </label>
-        </div>
+.transport-controls {
+  display: flex;
+  gap: 0.5rem;
+}
 
-        <div class="fx-module">
-          <h3>GANANCIA MASTER</h3>
-          <label>
-            Volumen General: <span id="master-vol-val">90%</span>
-            <input type="range" id="master-vol" min="0" max="1" step="0.01" value="0.9" />
-          </label>
-        </div>
-      </aside>
-    </section>
-  </main>
+.btn-transport, .btn-rec, .btn-secondary, .btn-small {
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  padding: 0.42rem 0.85rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
 
-  <script src="app.js"></script>
-</body>
-</html>
+.btn-small {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.7rem;
+}
+
+.btn-small.active, .btn-transport.active {
+  background: #1e293b;
+  border-color: var(--accent-blue);
+  color: var(--accent-blue);
+}
+
+.btn-rec {
+  color: var(--accent-red);
+}
+
+.btn-rec.recording {
+  background: var(--accent-red);
+  color: #fff;
+  border-color: var(--accent-red);
+}
+
+.project-settings {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.time-display {
+  background: #070709;
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.7rem;
+  border-radius: 5px;
+  font-family: monospace;
+  font-size: 0.9rem;
+  color: var(--accent-green);
+}
+
+.inline-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.inline-ctrl input, .inline-ctrl select {
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  padding: 0.22rem 0.35rem;
+  border-radius: 4px;
+  width: 56px;
+}
+
+.inline-ctrl select {
+  width: auto;
+}
+
+/* ESPACIO DE TRABAJO */
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+}
+
+.track-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.45rem 1.25rem;
+  background: #09090c;
+  border-bottom: 1px solid var(--border);
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.toolbar-left, .toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.hint {
+  font-size: 0.72rem;
+  color: var(--accent-green);
+  font-family: monospace;
+}
+
+/* CINTA DE PUENTE NATIVO */
+.bridge-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.3rem 1.25rem;
+  background: #060608;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.7rem;
+}
+
+.bridge-badge {
+  color: var(--accent-blue);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bridge-log {
+  color: var(--text-muted);
+  font-family: monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* MULTITRACK */
+.multitrack-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+}
+
+.timeline-header {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.headers-spacer {
+  padding: 0.35rem 0.9rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border);
+}
+
+.ruler-wrapper {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+#timeline-ruler {
+  display: block;
+  width: 100%;
+  height: 28px;
+}
+
+.tracks-scroll {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.tracks-scroll.drag-over {
+  outline: 2px dashed var(--accent-blue);
+  outline-offset: -4px;
+}
+
+.track-row {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  border-bottom: 1px solid var(--border);
+  min-height: 90px;
+  background: var(--bg-track);
+}
+
+.track-row.selected {
+  background: #16161d;
+}
+
+.track-header {
+  padding: 0.55rem 0.75rem;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.track-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.track-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge-type {
+  font-size: 0.63rem;
+  padding: 0.12rem 0.38rem;
+  border-radius: 3px;
+  font-weight: 800;
+}
+
+.badge-audio { background: rgba(0, 210, 255, 0.15); color: var(--accent-blue); }
+.badge-midi { background: rgba(168, 85, 247, 0.15); color: var(--accent-purple); }
+
+.track-buttons {
+  display: flex;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+
+.t-btn {
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 0.18rem 0.42rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.t-btn.mute.active { background: var(--accent-amber); color: #000; }
+.t-btn.solo.active { background: var(--accent-blue); color: #000; }
+.t-btn.arm.active { background: var(--accent-red); color: #fff; }
+
+.track-sliders {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.track-sliders input[type="range"] {
+  width: 100%;
+  accent-color: var(--text-main);
+}
+
+.track-lane {
+  position: relative;
+  background: #08080b;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.track-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* DOCK INFERIOR: 4 COLUMNAS */
+.bottom-dock {
+  height: 315px;
+  display: grid;
+  grid-template-columns: 270px 1fr 330px 265px;
+  background: var(--bg-panel);
+}
+
+/* PANEL ARCHIVOS LOCALES Y LOOPS LIBRES DE REGALÍAS */
+.library-panel {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.library-content {
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow-y: auto;
+}
+
+.lib-section h3 {
+  font-size: 0.66rem;
+  color: var(--accent-green);
+  letter-spacing: 0.6px;
+  margin-bottom: 0.3rem;
+}
+
+.sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.sample-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 0.3rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+}
+
+.sample-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-main);
+}
+
+.sample-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.empty-lib {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  padding: 0.3rem 0;
+}
+
+/* PIANO ROLL */
+.piano-roll-panel {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.42rem 0.75rem;
+  background: #09090c;
+  border-bottom: 1px solid var(--border);
+  gap: 0.4rem;
+}
+
+.panel-header h2, .ai-mashup-panel h2, .fx-rack h2 {
+  font-size: 0.72rem;
+  letter-spacing: 0.9px;
+  color: var(--text-muted);
+}
+
+.midi-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.piano-roll-body {
+  display: grid;
+  grid-template-columns: 50px 1fr;
+  flex: 1;
+  overflow: hidden;
+}
+
+.piano-keys {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: #121216;
+}
+
+.piano-key {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 5px;
+  font-size: 0.62rem;
+  border-bottom: 1px solid #1f1f26;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.piano-key.black {
+  background: #070709;
+  color: #666675;
+}
+
+.piano-grid-wrapper {
+  position: relative;
+  overflow: hidden;
+  background: #060608;
+}
+
+#piano-grid {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+/* PANEL SEPARACIÓN DE FUENTES Y MASHUPS */
+.ai-mashup-panel {
+  padding: 0.6rem 0.75rem;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+}
+
+.ai-sub {
+  font-size: 0.69rem;
+  color: var(--accent-blue);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stem-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.3rem;
+}
+
+.stem-btn {
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 0.28rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stem-btn.active {
+  background: rgba(0, 210, 255, 0.16);
+  border-color: var(--accent-blue);
+  color: var(--text-main);
+}
+
+.automix-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.automix-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.ai-status {
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  padding: 0.32rem 0.48rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+/* RACK DSP & FX */
+.fx-rack {
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+}
+
+.fx-module {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 0.48rem 0.62rem;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.fx-module h3 {
+  font-size: 0.68rem;
+  color: var(--accent-green);
+  letter-spacing: 0.7px;
+}
+
+.fx-module label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.fx-module input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent-green);
+}
