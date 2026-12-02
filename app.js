@@ -924,4 +924,676 @@ function renderTracks() {
 
     row.querySelector(".vol-slider").addEventListener("input", (e) => {
       track.volume = parseFloat(e.target.value);
-      track
+      track.updateGain();
+      emitNativeBridgeCommand("setTrackGain", { trackId: track.id, gain: track.volume });
+    });
+
+    row.querySelector(".pan-slider").addEventListener("input", (e) => {
+      track.pan = parseFloat(e.target.value);
+      if (track.panNode) track.panNode.pan.value = track.pan;
+      emitNativeBridgeCommand("setTrackPan", { trackId: track.id, pan: track.pan });
+    });
+
+    tracksContainer.appendChild(row);
+  });
+
+  drawAllTrackLanes();
+}
+
+globalFileInput.addEventListener("change", async (e) => {
+  await handleDeviceFiles(e.target.files);
+  e.target.value = "";
+});
+
+document.getElementById("btn-load-local-pack").addEventListener("click", () => {
+  pendingAudioTrack = null;
+  globalFileInput.click();
+});
+
+document.getElementById("btn-browse-files").addEventListener("click", () => {
+  pendingAudioTrack = null;
+  globalFileInput.click();
+});
+
+// Soporte Drag & Drop de archivos locales sobre el área multipista
+tracksContainer.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  tracksContainer.classList.add("drag-over");
+});
+
+tracksContainer.addEventListener("dragleave", () => {
+  tracksContainer.classList.remove("drag-over");
+});
+
+tracksContainer.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  tracksContainer.classList.remove("drag-over");
+  if (e.dataTransfer && e.dataTransfer.files) {
+    await handleDeviceFiles(e.dataTransfer.files);
+  }
+});
+
+document.getElementById("btn-add-audio").addEventListener("click", () => addTrack("audio"));
+document.getElementById("btn-add-midi").addEventListener("click", () => addTrack("midi"));
+
+// =========================================================
+// SEPARACIÓN DE FUENTES (STEMS) Y TRANSICIONES AUTOMÁTICAS
+// =========================================================
+document.querySelectorAll(".stem-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    await initAudioEngine();
+    const track = state.tracks.find((t) => t.id === state.selectedTrackId);
+    if (!track) return;
+    track.ensureNodes();
+    track.stemMode = btn.dataset.stem;
+    track.applyStemProfile();
+    document.querySelectorAll(".stem-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    emitNativeBridgeCommand("setStemIsolation", {
+      trackId: track.id,
+      stem: track.stemMode,
+      model: bridgeState.stemModel
+    });
+    renderTracks();
+  });
+});
+
+document.getElementById("stem-intensity").addEventListener("input", async (e) => {
+  const val = parseFloat(e.target.value);
+  document.getElementById("stem-intensity-val").textContent = `${Math.round(val * 100)}%`;
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId);
+  if (!track) return;
+  await initAudioEngine();
+  track.ensureNodes();
+  track.stemIntensity = val;
+  track.applyStemProfile();
+});
+
+document.getElementById("btn-render-stem").addEventListener("click", async () => {
+  await initAudioEngine();
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "audio");
+  if (!track || !track.audioBuffer) {
+    document.getElementById("ai-status-text").textContent = "Selecciona una pista de audio con archivo cargado.";
+    return;
+  }
+
+  const stemName = track.stemMode === "full" ? "vocal" : track.stemMode;
+  const renderedBuf = track.renderStemBuffer(stemName);
+  if (!renderedBuf) return;
+
+  const newTrack = new Track("audio", `${track.name} [${stemName.toUpperCase()}]`);
+  newTrack.audioBuffer = renderedBuf;
+  newTrack.analyzeAudio();
+  newTrack.ensureNodes();
+  state.tracks.push(newTrack);
+
+  emitNativeBridgeCommand("extractStemToTrack", {
+    sourceTrack: track.id,
+    stem: stemName,
+    model: bridgeState.stemModel
+  });
+
+  selectTrack(newTrack.id);
+  renderTracks();
+  refreshAutoMixSelectors();
+  document.getElementById("ai-status-text").textContent = `Stem '${stemName}' extraído a nueva pista (${bridgeState.stemModel}).`;
+});
+
+const fromSelect = document.getElementById("automix-from");
+const toSelect = document.getElementById("automix-to");
+const aiStatusEl = document.getElementById("ai-status-text");
+
+function refreshAutoMixSelectors() {
+  const prevFrom = fromSelect.value;
+  const prevTo = toSelect.value;
+
+  fromSelect.innerHTML = "";
+  toSelect.innerHTML = "";
+
+  state.tracks.forEach((t, idx) => {
+    const optFrom = new Option(t.name, t.id);
+    const optTo = new Option(t.name, t.id);
+    fromSelect.add(optFrom);
+    toSelect.add(optTo);
+    if (!prevFrom && idx === 0) fromSelect.value = t.id;
+    if (!prevTo && idx === 1) toSelect.value = t.id;
+  });
+
+  if (prevFrom && state.tracks.some((t) => t.id === prevFrom)) fromSelect.value = prevFrom;
+  if (prevTo && state.tracks.some((t) => t.id === prevTo)) toSelect.value = prevTo;
+}
+
+document.getElementById("automix-duration").addEventListener("input", (e) => {
+  const dur = parseFloat(e.target.value);
+  state.autoMix.durationSec = dur;
+  document.getElementById("automix-dur-val").textContent = `${dur.toFixed(1)} s`;
+});
+
+document.getElementById("btn-analyze-tracks").addEventListener("click", () => {
+  if (state.tracks.length === 0) return;
+  const summaries = state.tracks.map((t) => {
+    const info = t.analyzeAudio();
+    return `${t.name}: pico ${info.peakSec.toFixed(1)}s`;
+  });
+  aiStatusEl.textContent = `Análisis listo • ${summaries.join(" | ")}`;
+});
+
+document.getElementById("btn-trigger-automix").addEventListener("click", async () => {
+  await initAudioEngine();
+  const fromTrack = state.tracks.find((t) => t.id === fromSelect.value);
+  const toTrack = state.tracks.find((t) => t.id === toSelect.value);
+
+  if (!fromTrack || !toTrack || fromTrack.id === toTrack.id) {
+    aiStatusEl.textContent = "Selecciona dos pistas distintas para la transición.";
+    return;
+  }
+
+  fromTrack.ensureNodes();
+  toTrack.ensureNodes();
+
+  toTrack.muted = false;
+  toTrack.solo = false;
+  toTrack.updateGain();
+  if (toTrack.type === "audio" && toTrack.audioBuffer) {
+    toTrack.startAudioPlayback(state.playheadBeat);
+  }
+
+  state.autoMix.active = true;
+  state.autoMix.fromId = fromTrack.id;
+  state.autoMix.toId = toTrack.id;
+  state.autoMix.elapsedSec = 0;
+
+  aiStatusEl.textContent = `Transición activa: ${fromTrack.name} ➔ ${toTrack.name} (${state.autoMix.durationSec}s)`;
+  emitNativeBridgeCommand("triggerAutoTransition", {
+    from: fromTrack.id,
+    to: toTrack.id,
+    durationSec: state.autoMix.durationSec
+  });
+
+  if (!state.isPlaying) {
+    await startPlayback();
+  }
+});
+
+function processAutoMix(deltaSec) {
+  if (!state.autoMix.active) return;
+
+  state.autoMix.elapsedSec += deltaSec;
+  const progress = Math.min(1, state.autoMix.elapsedSec / state.autoMix.durationSec);
+
+  const fromTrack = state.tracks.find((t) => t.id === state.autoMix.fromId);
+  const toTrack = state.tracks.find((t) => t.id === state.autoMix.toId);
+
+  if (fromTrack && toTrack) {
+    const gainFrom = Math.cos(progress * 0.5 * Math.PI);
+    const gainTo = Math.cos((1 - progress) * 0.5 * Math.PI);
+
+    if (fromTrack.gainNode) fromTrack.gainNode.gain.value = fromTrack.volume * gainFrom;
+    if (toTrack.gainNode) toTrack.gainNode.gain.value = toTrack.volume * gainTo;
+
+    if (fromTrack.lowFilter && toTrack.lowFilter) {
+      fromTrack.lowFilter.gain.value = -18 * progress;
+      toTrack.lowFilter.gain.value = -18 * (1 - progress);
+    }
+  }
+
+  if (progress >= 1) {
+    state.autoMix.active = false;
+    if (fromTrack) {
+      fromTrack.muted = true;
+      fromTrack.updateGain();
+      if (fromTrack.lowFilter) fromTrack.lowFilter.gain.value = 0;
+      fromTrack.applyStemProfile();
+    }
+    if (toTrack) {
+      if (toTrack.gainNode) toTrack.gainNode.gain.value = toTrack.volume;
+      if (toTrack.lowFilter) toTrack.lowFilter.gain.value = 0;
+      toTrack.applyStemProfile();
+    }
+    renderTracks();
+    aiStatusEl.textContent = `Transición completada a ${toTrack ? toTrack.name : "destino"}.`;
+  }
+}
+
+// =========================================================
+// GRABACIÓN DE AUDIO EN VIVO (MICRÓFONO)
+// =========================================================
+const btnRecord = document.getElementById("btn-record");
+
+btnRecord.addEventListener("click", async () => {
+  await initAudioEngine();
+
+  if (state.isRecording) {
+    stopRecording();
+    return;
+  }
+
+  const targetTrack = state.tracks.find((t) => t.id === state.armedTrackId && t.type === "audio");
+  if (!targetTrack) {
+    alert("Primero arma una pista de audio pulsando el botón 'REC' en su cabecera.");
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+      }
+    });
+    state.recordedChunks = [];
+    state.mediaRecorder = new MediaRecorder(stream);
+
+    state.mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) state.recordedChunks.push(e.data);
+    };
+
+    state.mediaRecorder.onstop = async () => {
+      const blob = new Blob(state.recordedChunks, { type: "audio/webm" });
+      const arrayBuffer = await blob.arrayBuffer();
+      targetTrack.audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+      targetTrack.analyzeAudio();
+      stream.getTracks().forEach((t) => t.stop());
+      renderTracks();
+    };
+
+    state.mediaRecorder.start();
+    state.isRecording = true;
+    btnRecord.classList.add("recording");
+    btnRecord.textContent = "⏹ Detener Grabación";
+    emitNativeBridgeCommand("startInputCapture", { trackId: targetTrack.id });
+
+    if (!state.isPlaying) {
+      await startPlayback();
+    }
+  } catch (err) {
+    alert("No se pudo acceder al micrófono: " + err.message);
+  }
+});
+
+function stopRecording() {
+  if (state.mediaRecorder && state.isRecording) {
+    state.mediaRecorder.stop();
+    state.isRecording = false;
+    btnRecord.classList.remove("recording");
+    btnRecord.textContent = "● Grabar";
+    emitNativeBridgeCommand("stopInputCapture");
+  }
+}
+
+// =========================================================
+// TRANSPORTE, BUCLE Y RELOJ MAESTRO
+// =========================================================
+const btnPlay = document.getElementById("btn-play");
+const btnStop = document.getElementById("btn-stop");
+const btnLoop = document.getElementById("btn-loop");
+
+async function startPlayback() {
+  await initAudioEngine();
+  if (state.isPlaying) return;
+
+  state.isPlaying = true;
+  state.lastFrameTime = performance.now();
+  state.lastTriggeredStep = -1;
+  btnPlay.classList.add("active");
+  btnPlay.textContent = "⏸ Pausa";
+
+  state.tracks.forEach((t) => t.startAudioPlayback(state.playheadBeat));
+  emitNativeBridgeCommand("transportPlay", { beat: Number(state.playheadBeat.toFixed(2)) });
+}
+
+function pausePlayback() {
+  state.isPlaying = false;
+  state.autoMix.active = false;
+  btnPlay.classList.remove("active");
+  btnPlay.textContent = "▶ Play";
+  state.tracks.forEach((t) => t.stopAudioPlayback());
+  emitNativeBridgeCommand("transportPause");
+}
+
+function stopPlayback() {
+  pausePlayback();
+  if (state.isRecording) stopRecording();
+  state.playheadBeat = 0;
+  state.lastTriggeredStep = -1;
+  updateClockDisplay();
+  drawAllTrackLanes();
+  drawRuler();
+  drawPianoRoll();
+  emitNativeBridgeCommand("transportStop");
+}
+
+btnPlay.addEventListener("click", async () => {
+  if (state.isPlaying) pausePlayback();
+  else await startPlayback();
+});
+
+btnStop.addEventListener("click", stopPlayback);
+
+btnLoop.addEventListener("click", () => {
+  state.loopEnabled = !state.loopEnabled;
+  btnLoop.classList.toggle("active", state.loopEnabled);
+  emitNativeBridgeCommand("setLoopEnabled", { enabled: state.loopEnabled });
+});
+
+document.getElementById("bpm-input").addEventListener("change", (e) => {
+  state.bpm = Math.max(60, Math.min(200, parseInt(e.target.value, 10) || 120));
+  emitNativeBridgeCommand("setTempoBPM", { bpm: state.bpm });
+});
+
+document.getElementById("loop-bars").addEventListener("change", (e) => {
+  state.loopBars = Math.max(1, Math.min(16, parseInt(e.target.value, 10) || 4));
+  drawRuler();
+  drawAllTrackLanes();
+  drawPianoRoll();
+});
+
+document.getElementById("ruler-wrapper").addEventListener("click", (e) => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  state.playheadBeat = ratio * getTotalLoopBeats();
+  state.lastTriggeredStep = -1;
+
+  if (state.isPlaying) {
+    state.tracks.forEach((t) => t.startAudioPlayback(state.playheadBeat));
+  }
+  updateClockDisplay();
+  drawRuler();
+  drawAllTrackLanes();
+  drawPianoRoll();
+  emitNativeBridgeCommand("seekToBeat", { beat: Number(state.playheadBeat.toFixed(2)) });
+});
+
+function updateClockDisplay() {
+  const bar = Math.floor(state.playheadBeat / 4) + 1;
+  const beat = Math.floor(state.playheadBeat % 4) + 1;
+  const sec = beatsToSeconds(state.playheadBeat);
+  const mins = Math.floor(sec / 60).toString().padStart(2, "0");
+  const secs = (sec % 60).toFixed(1).padStart(4, "0");
+
+  document.getElementById("master-clock").textContent =
+    `${bar.toString().padStart(2, "0")}:${beat.toString().padStart(2, "0")} | ${mins}:${secs}`;
+}
+
+// =========================================================
+// EDITOR MIDI (PIANO ROLL INTERACTIVO)
+// =========================================================
+const pianoKeysEl = document.getElementById("piano-keys");
+const pianoGridCanvas = document.getElementById("piano-grid");
+const pianoCtx = pianoGridCanvas.getContext("2d");
+
+function buildPianoKeys() {
+  pianoKeysEl.innerHTML = "";
+  MIDI_NOTES.forEach((note, idx) => {
+    const key = document.createElement("div");
+    key.className = `piano-key ${note.black ? "black" : ""}`;
+    key.textContent = note.name;
+    key.addEventListener("mousedown", async () => {
+      await initAudioEngine();
+      const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
+      if (track) {
+        track.triggerMidiNote(idx, 0.35);
+        emitNativeBridgeCommand("sendMidiNoteOn", { note: note.name, freq: note.freq });
+      }
+    });
+    pianoKeysEl.appendChild(key);
+  });
+}
+
+pianoGridCanvas.addEventListener("click", async (e) => {
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
+  if (!track) return;
+  await initAudioEngine();
+
+  const rect = pianoGridCanvas.getBoundingClientRect();
+  const xRatio = (e.clientX - rect.left) / rect.width;
+  const yRatio = (e.clientY - rect.top) / rect.height;
+
+  const totalSteps = getTotalLoopBeats() * 4;
+  const step = Math.floor(xRatio * totalSteps);
+  const noteIdx = Math.floor(yRatio * MIDI_NOTES.length);
+
+  const existingIndex = track.midiNotes.findIndex(
+    (n) => n.noteIdx === noteIdx && step >= n.step && step < n.step + n.lengthSteps
+  );
+
+  if (existingIndex >= 0) {
+    track.midiNotes.splice(existingIndex, 1);
+  } else {
+    track.midiNotes.push({ step, noteIdx, lengthSteps: 2 });
+    track.triggerMidiNote(noteIdx, 0.25);
+  }
+
+  drawPianoRoll();
+  drawAllTrackLanes();
+});
+
+document.getElementById("midi-wave-type").addEventListener("change", (e) => {
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
+  if (track) track.waveType = e.target.value;
+});
+
+document.getElementById("btn-clear-midi").addEventListener("click", () => {
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
+  if (track) {
+    track.midiNotes = [];
+    drawPianoRoll();
+    drawAllTrackLanes();
+  }
+});
+
+function drawPianoRoll() {
+  const { width, height } = pianoGridCanvas;
+  pianoCtx.clearRect(0, 0, width, height);
+
+  const totalSteps = getTotalLoopBeats() * 4;
+  const stepW = width / totalSteps;
+  const rowH = height / MIDI_NOTES.length;
+
+  MIDI_NOTES.forEach((note, idx) => {
+    pianoCtx.fillStyle = note.black ? "#09090d" : "#0e0e14";
+    pianoCtx.fillRect(0, idx * rowH, width, rowH);
+    pianoCtx.strokeStyle = "#1a1a22";
+    pianoCtx.strokeRect(0, idx * rowH, width, rowH);
+  });
+
+  for (let s = 0; s < totalSteps; s++) {
+    pianoCtx.strokeStyle = s % 16 === 0 ? "#383846" : s % 4 === 0 ? "#24242e" : "#14141a";
+    pianoCtx.beginPath();
+    pianoCtx.moveTo(s * stepW, 0);
+    pianoCtx.lineTo(s * stepW, height);
+    pianoCtx.stroke();
+  }
+
+  const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
+  if (track) {
+    track.midiNotes.forEach((n) => {
+      pianoCtx.fillStyle = "#a855f7";
+      pianoCtx.fillRect(n.step * stepW + 1, n.noteIdx * rowH + 1, n.lengthSteps * stepW - 2, rowH - 2);
+    });
+  }
+
+  const playX = (state.playheadBeat / getTotalLoopBeats()) * width;
+  pianoCtx.strokeStyle = "#10b981";
+  pianoCtx.lineWidth = 2;
+  pianoCtx.beginPath();
+  pianoCtx.moveTo(playX, 0);
+  pianoCtx.lineTo(playX, height);
+  pianoCtx.stroke();
+  pianoCtx.lineWidth = 1;
+}
+
+// =========================================================
+// DIBUJO DE REGLA Y FORMAS DE ONDA
+// =========================================================
+const rulerCanvas = document.getElementById("timeline-ruler");
+const rulerCtx = rulerCanvas.getContext("2d");
+
+function drawRuler() {
+  const width = (rulerCanvas.width = rulerCanvas.parentElement.clientWidth || 900);
+  const height = rulerCanvas.height;
+  rulerCtx.clearRect(0, 0, width, height);
+
+  const totalBeats = getTotalLoopBeats();
+  const beatW = width / totalBeats;
+
+  if (state.loopEnabled) {
+    rulerCtx.fillStyle = "rgba(16, 185, 129, 0.12)";
+    rulerCtx.fillRect(0, 0, width, height);
+  }
+
+  rulerCtx.fillStyle = "#8a8a9b";
+  rulerCtx.font = "11px monospace";
+
+  for (let b = 0; b < totalBeats; b++) {
+    const x = b * beatW;
+    const isBar = b % 4 === 0;
+    rulerCtx.strokeStyle = isBar ? "#4b4b5c" : "#24242e";
+    rulerCtx.beginPath();
+    rulerCtx.moveTo(x, isBar ? 4 : 14);
+    rulerCtx.lineTo(x, height);
+    rulerCtx.stroke();
+
+    if (isBar) {
+      rulerCtx.fillText(`Compás ${b / 4 + 1}`, x + 5, 14);
+    }
+  }
+
+  const playX = (state.playheadBeat / totalBeats) * width;
+  rulerCtx.fillStyle = "#10b981";
+  rulerCtx.fillRect(playX - 1, 0, 2, height);
+}
+
+function drawAllTrackLanes() {
+  const totalBeats = getTotalLoopBeats();
+  const totalDurationSec = beatsToSeconds(totalBeats);
+
+  state.tracks.forEach((track) => {
+    const canvas = document.getElementById(`canvas-${track.id}`);
+    if (!canvas) return;
+    const width = (canvas.width = canvas.parentElement.clientWidth || 900);
+    const height = canvas.height;
+    const ctx = canvas.getContext("2d");
+
+    ctx.clearRect(0, 0, width, height);
+
+    const beatW = width / totalBeats;
+    for (let b = 0; b < totalBeats; b++) {
+      ctx.strokeStyle = b % 4 === 0 ? "#24242e" : "#121217";
+      ctx.beginPath();
+      ctx.moveTo(b * beatW, 0);
+      ctx.lineTo(b * beatW, height);
+      ctx.stroke();
+    }
+
+    if (track.type === "audio" && track.audioBuffer) {
+      const clipRatio = Math.min(1, track.audioBuffer.duration / totalDurationSec);
+      const clipWidth = width * clipRatio;
+
+      ctx.fillStyle = "rgba(0, 210, 255, 0.14)";
+      ctx.fillRect(0, 6, clipWidth, height - 12);
+      ctx.strokeStyle = "#00d2ff";
+      ctx.strokeRect(0, 6, clipWidth, height - 12);
+
+      const data = track.audioBuffer.getChannelData(0);
+      const samplesToDraw = Math.min(data.length, Math.floor(totalDurationSec * track.audioBuffer.sampleRate));
+      const step = Math.max(1, Math.floor(samplesToDraw / clipWidth));
+      const amp = (height - 16) / 2;
+
+      ctx.fillStyle = "#00d2ff";
+      for (let i = 0; i < clipWidth; i++) {
+        let min = 1.0;
+        let max = -1.0;
+        for (let j = 0; j < step; j++) {
+          const val = data[i * step + j] || 0;
+          if (val < min) min = val;
+          if (val > max) max = val;
+        }
+        ctx.fillRect(i, 8 + (1 + min) * amp, 1, Math.max(1, (max - min) * amp));
+      }
+    }
+
+    if (track.type === "midi" && track.midiNotes.length > 0) {
+      const totalSteps = totalBeats * 4;
+      const stepW = width / totalSteps;
+      const noteH = (height - 16) / MIDI_NOTES.length;
+
+      ctx.fillStyle = "rgba(168, 85, 247, 0.14)";
+      ctx.fillRect(0, 6, width, height - 12);
+      ctx.strokeStyle = "#a855f7";
+      ctx.strokeRect(0, 6, width, height - 12);
+
+      ctx.fillStyle = "#c084fc";
+      track.midiNotes.forEach((n) => {
+        ctx.fillRect(n.step * stepW, 8 + n.noteIdx * noteH, n.lengthSteps * stepW, Math.max(3, noteH));
+      });
+    }
+
+    const playX = (state.playheadBeat / totalBeats) * width;
+    ctx.strokeStyle = "#10b981";
+    ctx.beginPath();
+    ctx.moveTo(playX, 0);
+    ctx.lineTo(playX, height);
+    ctx.stroke();
+  });
+}
+
+// =========================================================
+// BUCLE PRINCIPAL DE SINCRONIZACIÓN
+// =========================================================
+function mainLoop(now) {
+  if (state.isPlaying) {
+    const deltaSec = (now - state.lastFrameTime) / 1000;
+    state.lastFrameTime = now;
+
+    processAutoMix(deltaSec);
+
+    state.playheadBeat += secondsToBeats(deltaSec);
+    const totalBeats = getTotalLoopBeats();
+
+    const currentStep = Math.floor(state.playheadBeat * 4);
+    if (currentStep !== state.lastTriggeredStep && currentStep < totalBeats * 4) {
+      state.lastTriggeredStep = currentStep;
+      const stepDurationSec = beatsToSeconds(0.25);
+
+      state.tracks.forEach((track) => {
+        if (track.type === "midi") {
+          track.midiNotes
+            .filter((n) => n.step === currentStep)
+            .forEach((n) => track.triggerMidiNote(n.noteIdx, stepDurationSec * n.lengthSteps));
+        }
+      });
+    }
+
+    if (state.playheadBeat >= totalBeats) {
+      if (state.loopEnabled) {
+        state.playheadBeat = 0;
+        state.lastTriggeredStep = -1;
+        state.tracks.forEach((t) => t.startAudioPlayback(0));
+      } else {
+        stopPlayback();
+      }
+    }
+
+    updateClockDisplay();
+    drawRuler();
+    drawAllTrackLanes();
+    drawPianoRoll();
+  }
+
+  requestAnimationFrame(mainLoop);
+}
+
+// =========================================================
+// INICIALIZACIÓN
+// =========================================================
+buildPianoKeys();
+renderRoyaltyFreeList();
+renderLocalFilesList();
+updateBridgeBadge();
+addTrack("audio");
+addTrack("audio");
+addTrack("midi");
+drawRuler();
+updateLatencyReadout();
+requestAnimationFrame(mainLoop);
