@@ -1,4 +1,47 @@
 // =========================================================
+// CAPA DE ABSTRACCIÓN MULTIPLATAFORMA (FLUTTER FFI / RN JSI / WEB AUDIO)
+// =========================================================
+const bridgeState = {
+  target: "web" // "web" | "flutter" | "rn"
+};
+
+function emitNativeBridgeCommand(method, payload = {}) {
+  const logEl = document.getElementById("bridge-log");
+  if (!logEl) return;
+
+  const prefix =
+    bridgeState.target === "flutter"
+      ? "Flutter MethodChannel/FFI ➔ C++ Oboe/CoreAudio"
+      : bridgeState.target === "rn"
+      ? "ReactNative JSI/TurboModule ➔ C++ Oboe/CoreAudio"
+      : "WebAudio DSP Graph";
+
+  logEl.textContent = `[${prefix}] ${method}(${JSON.stringify(payload)})`;
+}
+
+document.getElementById("ui-target-select").addEventListener("change", (e) => {
+  bridgeState.target = e.target.value;
+  const badge = document.getElementById("bridge-arch-label");
+  if (bridgeState.target === "flutter") {
+    badge.textContent = "UI: Flutter • AUDIO: C++ Oboe (Android) / CoreAudio (iOS)";
+  } else if (bridgeState.target === "rn") {
+    badge.textContent = "UI: React Native • AUDIO: C++ Oboe (Android) / AVAudioEngine (iOS)";
+  } else {
+    badge.textContent = "ENGINE: Web Audio API (interactive)";
+  }
+  emitNativeBridgeCommand("initAudioEngine", { sampleRate: 48000, bufferFrames: 128 });
+});
+
+document.getElementById("btn-toggle-mobile").addEventListener("click", (e) => {
+  const isMobile = document.body.classList.toggle("mobile-preview");
+  e.target.classList.toggle("active", isMobile);
+  e.target.textContent = isMobile ? "🖥️ Vista Escritorio" : "📱 Vista Móvil";
+  drawRuler();
+  drawAllTrackLanes();
+  drawPianoRoll();
+});
+
+// =========================================================
 // MOTOR DE AUDIO DE BAJA LATENCIA Y RACK MASTER FX (WEB AUDIO API)
 // =========================================================
 let audioCtx = null;
@@ -15,13 +58,13 @@ function getLatencyReport() {
   const baseMs = ((audioCtx.baseLatency || 0) * 1000).toFixed(1);
   const outMs = ((audioCtx.outputLatency || 0) * 1000).toFixed(1);
   const totalMs = (((audioCtx.baseLatency || 0) + (audioCtx.outputLatency || 0)) * 1000).toFixed(1);
-  return `Latencia: ~${totalMs} ms (base ${baseMs} ms / out ${outMs} ms)`;
+  return `Latencia: ~${totalMs} ms (${baseMs}/${outMs} ms)`;
 }
 
 function updateLatencyReadout() {
   const readout = document.getElementById("latency-readout");
   if (readout) {
-    readout.textContent = `${getLatencyReport()} [${currentLatencyHint}]`;
+    readout.textContent = `${getLatencyReport()}`;
   }
 }
 
@@ -74,6 +117,11 @@ async function initAudioEngine(hint = currentLatencyHint) {
       t.panNode = null;
       t.ensureNodes();
     });
+
+    emitNativeBridgeCommand("createAudioStream", {
+      latencyHint: currentLatencyHint,
+      sampleRate: audioCtx.sampleRate
+    });
   }
 
   if (audioCtx.state === "suspended") {
@@ -116,7 +164,7 @@ document.getElementById("btn-audio-init").addEventListener("click", async (e) =>
 document.getElementById("btn-toggle-latency").addEventListener("click", async (e) => {
   const nextHint = currentLatencyHint === "interactive" ? "balanced" : "interactive";
   await setLatencyMode(nextHint);
-  e.target.textContent = nextHint === "interactive" ? "⚡ Modo: Baja Latencia" : "⚖️ Modo: Balanceado";
+  e.target.textContent = nextHint === "interactive" ? "⚡ Baja Latencia" : "⚖️ Balanceado";
 });
 
 // Controles Rack FX
@@ -124,12 +172,14 @@ document.getElementById("comp-thresh").addEventListener("input", (e) => {
   const val = parseFloat(e.target.value);
   document.getElementById("comp-thresh-val").textContent = `${val} dB`;
   if (compressorNode) compressorNode.threshold.value = val;
+  emitNativeBridgeCommand("setCompressorThreshold", { db: val });
 });
 
 document.getElementById("comp-ratio").addEventListener("input", (e) => {
   const val = parseFloat(e.target.value);
   document.getElementById("comp-ratio-val").textContent = `${val}:1`;
   if (compressorNode) compressorNode.ratio.value = val;
+  emitNativeBridgeCommand("setCompressorRatio", { ratio: val });
 });
 
 document.getElementById("rev-mix").addEventListener("input", (e) => {
@@ -139,12 +189,14 @@ document.getElementById("rev-mix").addEventListener("input", (e) => {
     wetGain.gain.value = wet;
     dryGain.gain.value = 1 - wet * 0.5;
   }
+  emitNativeBridgeCommand("setReverbWet", { wet });
 });
 
 document.getElementById("master-vol").addEventListener("input", (e) => {
   const val = parseFloat(e.target.value);
   document.getElementById("master-vol-val").textContent = `${Math.round(val * 100)}%`;
   if (masterOutGain) masterOutGain.gain.value = val;
+  emitNativeBridgeCommand("setMasterGain", { gain: val });
 });
 
 // =========================================================
@@ -433,6 +485,7 @@ function addTrack(type) {
   selectTrack(track.id);
   renderTracks();
   refreshAutoMixSelectors();
+  emitNativeBridgeCommand("addTrack", { id: track.id, type });
 }
 
 function selectTrack(id) {
@@ -513,6 +566,7 @@ function renderTracks() {
       e.stopPropagation();
       track.muted = !track.muted;
       state.tracks.forEach((t) => t.updateGain());
+      emitNativeBridgeCommand("setTrackMute", { trackId: track.id, muted: track.muted });
       renderTracks();
     });
 
@@ -520,6 +574,7 @@ function renderTracks() {
       e.stopPropagation();
       track.solo = !track.solo;
       state.tracks.forEach((t) => t.updateGain());
+      emitNativeBridgeCommand("setTrackSolo", { trackId: track.id, solo: track.solo });
       renderTracks();
     });
 
@@ -544,11 +599,13 @@ function renderTracks() {
     row.querySelector(".vol-slider").addEventListener("input", (e) => {
       track.volume = parseFloat(e.target.value);
       track.updateGain();
+      emitNativeBridgeCommand("setTrackGain", { trackId: track.id, gain: track.volume });
     });
 
     row.querySelector(".pan-slider").addEventListener("input", (e) => {
       track.pan = parseFloat(e.target.value);
       if (track.panNode) track.panNode.pan.value = track.pan;
+      emitNativeBridgeCommand("setTrackPan", { trackId: track.id, pan: track.pan });
     });
 
     tracksContainer.appendChild(row);
@@ -566,6 +623,7 @@ globalFileInput.addEventListener("change", async (e) => {
   pendingAudioTrack.audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
   pendingAudioTrack.name = file.name.replace(/\.[^/.]+$/, "");
   pendingAudioTrack.analyzeAudio();
+  emitNativeBridgeCommand("loadAudioBuffer", { trackId: pendingAudioTrack.id, file: file.name });
   pendingAudioTrack = null;
   e.target.value = "";
   renderTracks();
@@ -587,6 +645,7 @@ document.querySelectorAll(".stem-btn").forEach((btn) => {
     track.stemMode = btn.dataset.stem;
     track.applyStemProfile();
     document.querySelectorAll(".stem-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    emitNativeBridgeCommand("setStemIsolation", { trackId: track.id, mode: track.stemMode });
     renderTracks();
   });
 });
@@ -667,6 +726,11 @@ document.getElementById("btn-trigger-automix").addEventListener("click", async (
   state.autoMix.elapsedSec = 0;
 
   aiStatusEl.textContent = `Transición IA activa: ${fromTrack.name} ➔ ${toTrack.name} (${state.autoMix.durationSec}s)`;
+  emitNativeBridgeCommand("triggerAutoTransition", {
+    from: fromTrack.id,
+    to: toTrack.id,
+    durationSec: state.autoMix.durationSec
+  });
 
   if (!state.isPlaying) {
     await startPlayback();
@@ -760,6 +824,7 @@ btnRecord.addEventListener("click", async () => {
     state.isRecording = true;
     btnRecord.classList.add("recording");
     btnRecord.textContent = "⏹ Detener Grabación";
+    emitNativeBridgeCommand("startInputCapture", { trackId: targetTrack.id });
 
     if (!state.isPlaying) {
       await startPlayback();
@@ -775,6 +840,7 @@ function stopRecording() {
     state.isRecording = false;
     btnRecord.classList.remove("recording");
     btnRecord.textContent = "● Grabar";
+    emitNativeBridgeCommand("stopInputCapture");
   }
 }
 
@@ -796,6 +862,7 @@ async function startPlayback() {
   btnPlay.textContent = "⏸ Pausa";
 
   state.tracks.forEach((t) => t.startAudioPlayback(state.playheadBeat));
+  emitNativeBridgeCommand("transportPlay", { beat: Number(state.playheadBeat.toFixed(2)) });
 }
 
 function pausePlayback() {
@@ -804,6 +871,7 @@ function pausePlayback() {
   btnPlay.classList.remove("active");
   btnPlay.textContent = "▶ Play";
   state.tracks.forEach((t) => t.stopAudioPlayback());
+  emitNativeBridgeCommand("transportPause");
 }
 
 function stopPlayback() {
@@ -815,6 +883,7 @@ function stopPlayback() {
   drawAllTrackLanes();
   drawRuler();
   drawPianoRoll();
+  emitNativeBridgeCommand("transportStop");
 }
 
 btnPlay.addEventListener("click", async () => {
@@ -827,10 +896,12 @@ btnStop.addEventListener("click", stopPlayback);
 btnLoop.addEventListener("click", () => {
   state.loopEnabled = !state.loopEnabled;
   btnLoop.classList.toggle("active", state.loopEnabled);
+  emitNativeBridgeCommand("setLoopEnabled", { enabled: state.loopEnabled });
 });
 
 document.getElementById("bpm-input").addEventListener("change", (e) => {
   state.bpm = Math.max(60, Math.min(200, parseInt(e.target.value, 10) || 120));
+  emitNativeBridgeCommand("setTempoBPM", { bpm: state.bpm });
 });
 
 document.getElementById("loop-bars").addEventListener("change", (e) => {
@@ -853,6 +924,7 @@ document.getElementById("ruler-wrapper").addEventListener("click", (e) => {
   drawRuler();
   drawAllTrackLanes();
   drawPianoRoll();
+  emitNativeBridgeCommand("seekToBeat", { beat: Number(state.playheadBeat.toFixed(2)) });
 });
 
 function updateClockDisplay() {
@@ -882,7 +954,10 @@ function buildPianoKeys() {
     key.addEventListener("mousedown", async () => {
       await initAudioEngine();
       const track = state.tracks.find((t) => t.id === state.selectedTrackId && t.type === "midi");
-      if (track) track.triggerMidiNote(idx, 0.35);
+      if (track) {
+        track.triggerMidiNote(idx, 0.35);
+        emitNativeBridgeCommand("sendMidiNoteOn", { note: note.name, freq: note.freq });
+      }
     });
     pianoKeysEl.appendChild(key);
   });
@@ -1105,4 +1180,40 @@ function mainLoop(now) {
       const stepDurationSec = beatsToSeconds(0.25);
 
       state.tracks.forEach((track) => {
-        if (track.type === "midi")
+        if (track.type === "midi") {
+          track.midiNotes
+            .filter((n) => n.step === currentStep)
+            .forEach((n) => track.triggerMidiNote(n.noteIdx, stepDurationSec * n.lengthSteps));
+        }
+      });
+    }
+
+    if (state.playheadBeat >= totalBeats) {
+      if (state.loopEnabled) {
+        state.playheadBeat = 0;
+        state.lastTriggeredStep = -1;
+        state.tracks.forEach((t) => t.startAudioPlayback(0));
+      } else {
+        stopPlayback();
+      }
+    }
+
+    updateClockDisplay();
+    drawRuler();
+    drawAllTrackLanes();
+    drawPianoRoll();
+  }
+
+  requestAnimationFrame(mainLoop);
+}
+
+// =========================================================
+// INICIALIZACIÓN
+// =========================================================
+buildPianoKeys();
+addTrack("audio");
+addTrack("audio");
+addTrack("midi");
+drawRuler();
+updateLatencyReadout();
+requestAnimationFrame(mainLoop);
