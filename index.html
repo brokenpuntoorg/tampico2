@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio DAW // C++ DSP Core & Source Separation</title>
+  <title>Studio DAW // Archivos Locales, Loops Libres de Regalías & C++ DSP</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- BARRA SUPERIOR DE TRANSPORTE -->
   <header class="transport-bar">
     <div class="brand">
-      <h1>STUDIO DAW // C++ DSP & STEMS</h1>
+      <h1>STUDIO DAW // LOCAL & ROYALTY-FREE PACK</h1>
       <button id="btn-audio-init" class="btn-accent">Activar Audio</button>
     </div>
 
@@ -39,9 +39,10 @@
     <!-- BARRA DE HERRAMIENTAS DE PISTA Y ARQUITECTURA -->
     <div class="track-toolbar">
       <div class="toolbar-left">
+        <button id="btn-load-local-pack" class="btn-accent">📂 Cargar Archivos Locales</button>
         <button id="btn-add-audio" class="btn-secondary">+ Pista de Audio</button>
         <button id="btn-add-midi" class="btn-secondary">+ Pista MIDI (Sinte)</button>
-        <input type="file" id="global-file-input" accept="audio/*" hidden />
+        <input type="file" id="global-file-input" accept="audio/*" multiple hidden />
       </div>
       <div class="toolbar-right">
         <label class="inline-ctrl">
@@ -84,8 +85,30 @@
       <div class="tracks-scroll" id="tracks-container"></div>
     </section>
 
-    <!-- PANEL INFERIOR: EDITOR MIDI + SEPARACIÓN DE FUENTES & MASHUPS + MASTER FX -->
+    <!-- PANEL INFERIOR: EDITOR MIDI + PAQUETE DE ARCHIVOS/LOOPS + MASHUPS & IA + MASTER FX -->
     <section class="bottom-dock">
+      <!-- EXPLORADOR DE ARCHIVOS LOCALES Y LOOPS/SAMPLES LIBRES DE REGALÍAS -->
+      <section class="library-panel">
+        <div class="panel-header">
+          <h2>ARCHIVOS LOCALES & PACK LIBRE DE REGALÍAS</h2>
+          <button id="btn-browse-files" class="btn-small">+ Añadir Audio</button>
+        </div>
+
+        <div class="library-content">
+          <div class="lib-section">
+            <h3>LOOPS & SAMPLES (CC0 / SÍNTESIS PROPIA)</h3>
+            <div class="sample-list" id="royalty-free-list"></div>
+          </div>
+
+          <div class="lib-section">
+            <h3>ARCHIVOS DEL DISPOSITIVO (<span id="local-files-count">0</span>)</h3>
+            <div class="sample-list" id="local-files-list">
+              <div class="empty-lib">Selecciona o arrastra archivos WAV, MP3, OGG o FLAC.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- EDITOR MIDI -->
       <div class="piano-roll-panel">
         <div class="panel-header">
