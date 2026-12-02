@@ -29,6 +29,42 @@ body {
   overflow: hidden;
 }
 
+/* MODO SIMULACIÓN MÓVIL (FLUTTER / REACT NATIVE VIEWPORT) */
+body.mobile-preview {
+  align-items: center;
+  background-color: #050507;
+}
+
+body.mobile-preview .transport-bar,
+body.mobile-preview .workspace {
+  width: 430px;
+  max-width: 100%;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+body.mobile-preview .transport-bar {
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+}
+
+body.mobile-preview .track-toolbar {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+}
+
+body.mobile-preview .bottom-dock {
+  grid-template-columns: 1fr;
+  height: 360px;
+  overflow-y: auto;
+}
+
+body.mobile-preview .timeline-header,
+body.mobile-preview .track-row {
+  grid-template-columns: 185px 1fr;
+}
+
 /* TRANSPORTE SUPERIOR */
 .transport-bar {
   display: flex;
@@ -84,7 +120,7 @@ body {
   font-size: 0.72rem;
 }
 
-.btn-transport.active {
+.btn-small.active, .btn-transport.active {
   background: #1e293b;
   border-color: var(--accent-blue);
   color: var(--accent-blue);
@@ -154,21 +190,42 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.toolbar-left {
+.toolbar-left, .toolbar-right {
   display: flex;
+  align-items: center;
   gap: 0.6rem;
 }
 
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
 .hint {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   color: var(--accent-green);
   font-family: monospace;
+}
+
+/* CINTA DE PUENTE NATIVO */
+.bridge-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.3rem 1.25rem;
+  background: #060608;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.7rem;
+}
+
+.bridge-badge {
+  color: var(--accent-blue);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bridge-log {
+  color: var(--text-muted);
+  font-family: monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* MULTITRACK */
@@ -307,7 +364,7 @@ body {
 
 /* DOCK INFERIOR: 3 COLUMNAS */
 .bottom-dock {
-  height: 310px;
+  height: 300px;
   display: grid;
   grid-template-columns: 1.25fr 330px 275px;
   background: var(--bg-panel);
